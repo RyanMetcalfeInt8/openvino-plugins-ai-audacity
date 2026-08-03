@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "audio.h"
+#include "demix/apollo.h"
 #include "demix/demix.h"
 #include "demix/htdemucs.h"
 #include "demix/mdx23c.h"
@@ -35,6 +36,14 @@ struct DemixDefinition
 
 DemixDefinition demixDefinition(std::string_view effect, std::string_view token)
 {
+   if (effect == "music-restoration")
+   {
+      if (token == "apollo-mp3" || token == "apollo-universal")
+      {
+         return {{"Restored"}};
+      }
+      throw std::invalid_argument("Unsupported music restoration model");
+   }
    if (effect != "music-separation")
    {
       throw std::invalid_argument("Unsupported demixing effect");
@@ -94,6 +103,10 @@ std::shared_ptr<ov_demix::DemixModel> makeModel(const InstalledModel &model, con
    if (token == "mdx23c-drums")
    {
       return std::make_shared<ov_demix::MDX23C>(path, device, cache);
+   }
+   if (token.find("apollo") == 0)
+   {
+      return std::make_shared<ov_demix::Apollo>(path, device, cache);
    }
    throw std::invalid_argument("Unsupported demixing model");
 }

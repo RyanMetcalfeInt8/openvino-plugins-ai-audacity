@@ -27,6 +27,8 @@ add_library(openvino MODULE
     ../mod-openvino/noise_suppression/deepfilternet/multiframe.h
     ../mod-openvino/demix/demix.cpp
     ../mod-openvino/demix/demix.h
+    ../mod-openvino/demix/apollo.cpp
+    ../mod-openvino/demix/apollo.h
     ../mod-openvino/demix/htdemucs.cpp
     ../mod-openvino/demix/htdemucs.h
     ../mod-openvino/demix/mdx23c.cpp
