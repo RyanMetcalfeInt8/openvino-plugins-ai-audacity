@@ -7,6 +7,8 @@ find_package(Torch REQUIRED)
 add_library(openvino MODULE
     native/audio.cpp
     native/audio.h
+    native/demix_job.cpp
+    native/demix_job.h
     native/dispatch.cpp
     native/dispatch.h
     native/extension_api.h
@@ -23,6 +25,14 @@ add_library(openvino MODULE
     ../mod-openvino/noise_suppression/deepfilternet/dfnet_model.h
     ../mod-openvino/noise_suppression/deepfilternet/multiframe.cpp
     ../mod-openvino/noise_suppression/deepfilternet/multiframe.h
+    ../mod-openvino/demix/demix.cpp
+    ../mod-openvino/demix/demix.h
+    ../mod-openvino/demix/htdemucs.cpp
+    ../mod-openvino/demix/htdemucs.h
+    ../mod-openvino/demix/mdx23c.cpp
+    ../mod-openvino/demix/mdx23c.h
+    ../mod-openvino/demix/mel_band_roformer.cpp
+    ../mod-openvino/demix/mel_band_roformer.h
 )
 
 target_compile_features(openvino PRIVATE cxx_std_17)
