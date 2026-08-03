@@ -4,6 +4,7 @@
 #include "job.h"
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 #include "dispatch.h"
@@ -50,6 +51,26 @@ const std::string &Job::outputName(size_t index) const
    return mOutputs.at(index).name;
 }
 
+size_t Job::textRangeCount() const
+{
+   return mTextRanges.size();
+}
+
+double Job::textRangeStart(size_t index) const
+{
+   return mTextRanges.at(index).start;
+}
+
+double Job::textRangeEnd(size_t index) const
+{
+   return mTextRanges.at(index).end;
+}
+
+const std::string &Job::textRangeText(size_t index) const
+{
+   return mTextRanges.at(index).text;
+}
+
 void Job::setProgress(double value)
 {
    mProgress.store(std::clamp(value, 0.0, 1.0), std::memory_order_relaxed);
@@ -62,6 +83,15 @@ void Job::addOutput(std::string name, std::shared_ptr<AudioData> audio)
       throw std::invalid_argument("Invalid job output");
    }
    mOutputs.push_back({std::move(name), std::move(audio)});
+}
+
+void Job::addTextRange(double start, double end, std::string text)
+{
+   if (!std::isfinite(start) || !std::isfinite(end) || start < 0.0 || end < start)
+   {
+      throw std::invalid_argument("Invalid text range");
+   }
+   mTextRanges.push_back({start, end, std::move(text)});
 }
 
 int32_t dispatchJob(std::string_view call, const ext_value *args, uint32_t count, ext_value &result)
@@ -133,6 +163,41 @@ int32_t dispatchJob(std::string_view call, const ext_value *args, uint32_t count
       else
       {
          returnString(result, job.outputName(index));
+      }
+      return EXT_STATUS_OK;
+   }
+   if (call == "job.textRangeCount")
+   {
+      if (count != 1)
+      {
+         return EXT_STATUS_INVALID_ARGUMENT;
+      }
+      returnNumber(result, static_cast<double>(jobArgument(args, count, 0).textRangeCount()));
+      return EXT_STATUS_OK;
+   }
+   if (call == "job.textRangeStart" || call == "job.textRangeEnd" || call == "job.textRangeText")
+   {
+      if (count != 2)
+      {
+         return EXT_STATUS_INVALID_ARGUMENT;
+      }
+      auto &job = jobArgument(args, count, 0);
+      const auto index = static_cast<size_t>(numberArgument(args, count, 1));
+      if (index >= job.textRangeCount())
+      {
+         return EXT_STATUS_INVALID_ARGUMENT;
+      }
+      if (call == "job.textRangeStart")
+      {
+         returnNumber(result, job.textRangeStart(index));
+      }
+      else if (call == "job.textRangeEnd")
+      {
+         returnNumber(result, job.textRangeEnd(index));
+      }
+      else
+      {
+         returnString(result, job.textRangeText(index));
       }
       return EXT_STATUS_OK;
    }

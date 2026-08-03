@@ -17,6 +17,7 @@
 #include "model_catalog.h"
 #include "noise_suppression.h"
 #include "super_resolution.h"
+#include "whisper.h"
 
 namespace openvino_audacity
 {
@@ -137,6 +138,10 @@ int32_t dispatch(std::string_view call, const ext_value *args, uint32_t count, e
       return status;
    }
    if (const int32_t status = dispatchSuperResolution(call, args, count, result); status != EXT_STATUS_UNKNOWN_CALL)
+   {
+      return status;
+   }
+   if (const int32_t status = dispatchWhisper(call, args, count, result); status != EXT_STATUS_UNKNOWN_CALL)
    {
       return status;
    }

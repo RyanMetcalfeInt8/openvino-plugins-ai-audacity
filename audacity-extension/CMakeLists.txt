@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 find_package(OpenVINO REQUIRED COMPONENTS Runtime)
+find_package(OpenVINOGenAI REQUIRED)
 find_package(Torch REQUIRED)
 
 add_library(openvino MODULE
@@ -21,6 +22,8 @@ add_library(openvino MODULE
     native/noise_suppression.h
     native/super_resolution.cpp
     native/super_resolution.h
+    native/whisper.cpp
+    native/whisper.h
     ../mod-openvino/noise_suppression/deepfilternet/deepfilter.cpp
     ../mod-openvino/noise_suppression/deepfilternet/deepfilter.h
     ../mod-openvino/noise_suppression/deepfilternet/dfnet_model.cpp
@@ -52,7 +55,7 @@ add_library(openvino MODULE
 target_compile_features(openvino PRIVATE cxx_std_17)
 target_compile_options(openvino PRIVATE ${TORCH_CXX_FLAGS})
 target_include_directories(openvino PRIVATE ../mod-openvino)
-target_link_libraries(openvino PRIVATE openvino::runtime ${TORCH_LIBRARIES})
+target_link_libraries(openvino PRIVATE openvino::runtime openvino::genai ${TORCH_LIBRARIES})
 set_target_properties(openvino PROPERTIES PREFIX "")
 
 if(APPLE)

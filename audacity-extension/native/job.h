@@ -32,9 +32,15 @@ class Job : public NativeObject
    const std::shared_ptr<AudioData> &output(size_t index) const;
    const std::string &outputName(size_t index) const;
 
+   size_t textRangeCount() const;
+   double textRangeStart(size_t index) const;
+   double textRangeEnd(size_t index) const;
+   const std::string &textRangeText(size_t index) const;
+
  protected:
    void setProgress(double value);
    void addOutput(std::string name, std::shared_ptr<AudioData> audio);
+   void addTextRange(double start, double end, std::string text);
 
  private:
    struct Output
@@ -43,9 +49,17 @@ class Job : public NativeObject
       std::shared_ptr<AudioData> audio;
    };
 
+   struct TextRange
+   {
+      double start = 0.0;
+      double end = 0.0;
+      std::string text;
+   };
+
    std::atomic<double> mProgress{0.0};
    std::atomic<bool> mCancelled{false};
    std::vector<Output> mOutputs;
+   std::vector<TextRange> mTextRanges;
 };
 
 int32_t dispatchJob(std::string_view call, const ext_value *args, uint32_t count, ext_value &result);
