@@ -19,6 +19,8 @@ add_library(openvino MODULE
     native/native_object.h
     native/noise_suppression.cpp
     native/noise_suppression.h
+    native/super_resolution.cpp
+    native/super_resolution.h
     ../mod-openvino/noise_suppression/deepfilternet/deepfilter.cpp
     ../mod-openvino/noise_suppression/deepfilternet/deepfilter.h
     ../mod-openvino/noise_suppression/deepfilternet/dfnet_model.cpp
@@ -35,6 +37,16 @@ add_library(openvino MODULE
     ../mod-openvino/demix/mdx23c.h
     ../mod-openvino/demix/mel_band_roformer.cpp
     ../mod-openvino/demix/mel_band_roformer.h
+    ../mod-openvino/audio_sr/audio_sr.cpp
+    ../mod-openvino/audio_sr/audio_sr.h
+    ../mod-openvino/audio_sr/audiosr_common.h
+    ../mod-openvino/audio_sr/autoencoder.cpp
+    ../mod-openvino/audio_sr/autoencoder.h
+    ../mod-openvino/audio_sr/ddim_sampler.cpp
+    ../mod-openvino/audio_sr/ddim_sampler.h
+    ../mod-openvino/audio_sr/ddpm_latent_diffusion.cpp
+    ../mod-openvino/audio_sr/ddpm_latent_diffusion.h
+    ../mod-openvino/audio_sr/distributions.h
 )
 
 target_compile_features(openvino PRIVATE cxx_std_17)
