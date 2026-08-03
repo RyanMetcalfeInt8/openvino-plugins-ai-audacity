@@ -11,6 +11,8 @@ add_library(openvino MODULE
     native/extension_api.h
     native/job.cpp
     native/job.h
+    native/model_catalog.cpp
+    native/model_catalog.h
     native/native_object.h
 )
 

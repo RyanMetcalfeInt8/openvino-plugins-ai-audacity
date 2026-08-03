@@ -13,6 +13,7 @@
 
 #include "audio.h"
 #include "job.h"
+#include "model_catalog.h"
 
 namespace openvino_audacity
 {
@@ -145,6 +146,35 @@ int32_t dispatch(std::string_view call, const ext_value *args, uint32_t count, e
          return EXT_STATUS_INVALID_ARGUMENT;
       }
       returnString(result, availableDevices()[index]);
+      return EXT_STATUS_OK;
+   }
+   if (call == "models.count" || call == "models.token" || call == "models.name")
+   {
+      if (count < 2)
+      {
+         return EXT_STATUS_INVALID_ARGUMENT;
+      }
+      const auto models = installedModels(stringArgument(args, count, 0), stringArgument(args, count, 1));
+      if (call == "models.count")
+      {
+         if (count != 2)
+         {
+            return EXT_STATUS_INVALID_ARGUMENT;
+         }
+         returnNumber(result, static_cast<double>(models.size()));
+         return EXT_STATUS_OK;
+      }
+      if (count != 3)
+      {
+         return EXT_STATUS_INVALID_ARGUMENT;
+      }
+      const auto index = static_cast<size_t>(numberArgument(args, count, 2));
+      if (index >= models.size())
+      {
+         return EXT_STATUS_INVALID_ARGUMENT;
+      }
+      returnString(result, std::string(call == "models.token" ? models[index].definition->token
+                                                              : models[index].definition->name));
       return EXT_STATUS_OK;
    }
    return EXT_STATUS_UNKNOWN_CALL;

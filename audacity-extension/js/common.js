@@ -23,6 +23,19 @@ function modelFolder() {
     return preferences.value("modelRoot", "")
 }
 
+function models(library, effect) {
+    const folder = modelFolder()
+    const count = library.dispatch("models.count", [effect, folder])
+    const result = []
+    for (let index = 0; index < count; ++index) {
+        result.push({
+            token: library.dispatch("models.token", [effect, folder, index]),
+            name: library.dispatch("models.name", [effect, folder, index])
+        })
+    }
+    return result
+}
+
 function cacheFolder() {
     return preferences.value("cacheRoot", "")
 }
@@ -91,6 +104,7 @@ function destroy(library, object) {
 exports.openLibrary = openLibrary
 exports.devices = devices
 exports.modelFolder = modelFolder
+exports.models = models
 exports.cacheFolder = cacheFolder
 exports.cacheEnabled = cacheEnabled
 exports.readAudio = readAudio
