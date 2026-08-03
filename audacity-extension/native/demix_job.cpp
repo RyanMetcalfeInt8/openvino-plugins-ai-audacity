@@ -36,6 +36,14 @@ struct DemixDefinition
 
 DemixDefinition demixDefinition(std::string_view effect, std::string_view token)
 {
+   if (effect == "reverb-removal")
+   {
+      if (token == "melband-dereverb")
+      {
+         return {{"No Reverb"}, 0, "Only Reverb"};
+      }
+      throw std::invalid_argument("Unsupported reverb removal model");
+   }
    if (effect == "music-restoration")
    {
       if (token == "apollo-mp3" || token == "apollo-universal")
@@ -87,8 +95,8 @@ DemixDefinition demixDefinition(std::string_view effect, std::string_view token)
    throw std::invalid_argument("Unsupported demixing model");
 }
 
-std::shared_ptr<ov_demix::DemixModel> makeModel(const InstalledModel &model, const std::string &device,
-                                                const std::string &cache)
+std::shared_ptr<ov_demix::DemixModel> makeModel(std::string_view effect, const InstalledModel &model,
+                                                const std::string &device, const std::string &cache)
 {
    const auto token = model.definition->token;
    const std::string path = model.path.u8string();
@@ -98,7 +106,9 @@ std::shared_ptr<ov_demix::DemixModel> makeModel(const InstalledModel &model, con
    }
    if (token.find("melband") == 0)
    {
-      return std::make_shared<ov_demix::MelBandRoformer>(path, device, cache, ov_demix::DemixModel::PadMode::Reflect);
+      const auto padding =
+         effect == "reverb-removal" ? ov_demix::DemixModel::PadMode::Constant0 : ov_demix::DemixModel::PadMode::Reflect;
+      return std::make_shared<ov_demix::MelBandRoformer>(path, device, cache, padding);
    }
    if (token == "mdx23c-drums")
    {
@@ -137,7 +147,7 @@ class DemixJob final : public Job
 
    void run() override
    {
-      auto model = makeModel(mModel, mDevice, mCache);
+      auto model = makeModel(mEffect, mModel, mDevice, mCache);
       if (cancelled())
       {
          return;
