@@ -22,6 +22,8 @@ add_library(openvino MODULE
     native/noise_suppression.h
     native/super_resolution.cpp
     native/super_resolution.h
+    native/text_to_speech.cpp
+    native/text_to_speech.h
     native/whisper.cpp
     native/whisper.h
     ../mod-openvino/noise_suppression/deepfilternet/deepfilter.cpp
