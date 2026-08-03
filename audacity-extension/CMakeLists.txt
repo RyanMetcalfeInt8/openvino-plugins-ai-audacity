@@ -61,5 +61,76 @@ target_link_libraries(openvino PRIVATE openvino::runtime openvino::genai ${TORCH
 set_target_properties(openvino PROPERTIES PREFIX "")
 
 if(APPLE)
-    set_target_properties(openvino PROPERTIES SUFFIX ".dylib")
+    set(_extension_platform macos)
+    set_target_properties(openvino PROPERTIES SUFFIX ".dylib" INSTALL_RPATH "@loader_path")
+elseif(WIN32)
+    set(_extension_platform windows)
+else()
+    set(_extension_platform linux)
+    set_target_properties(openvino PROPERTIES INSTALL_RPATH "$ORIGIN")
 endif()
+
+if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+    list(LENGTH CMAKE_OSX_ARCHITECTURES _architecture_count)
+    if(_architecture_count GREATER 1)
+        set(_extension_architecture universal)
+    else()
+        set(_extension_architecture "${CMAKE_OSX_ARCHITECTURES}")
+    endif()
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+    set(_extension_architecture arm64)
+else()
+    set(_extension_architecture x86_64)
+endif()
+
+set(_extension_native_dir "platform/${_extension_platform}/${_extension_architecture}")
+get_filename_component(_openvino_runtime_root "${OpenVINO_DIR}/.." ABSOLUTE)
+set(_dependency_dirs
+    "$<TARGET_FILE_DIR:openvino::runtime>"
+    "${_openvino_runtime_root}/3rdparty/tbb/lib"
+    "${TORCH_INSTALL_PREFIX}/lib")
+find_library(_openmp_runtime NAMES omp libomp)
+if(_openmp_runtime)
+    get_filename_component(_openmp_dir "${_openmp_runtime}" DIRECTORY)
+    list(APPEND _dependency_dirs "${_openmp_dir}")
+endif()
+
+install(FILES manifest.json DESTINATION .)
+install(DIRECTORY js DESTINATION .)
+install(TARGETS openvino
+    RUNTIME_DEPENDENCIES
+        PRE_EXCLUDE_REGEXES "api-ms-" "ext-ms-" "libomp" "libtbb"
+        POST_EXCLUDE_REGEXES "^/System/Library/" "^/usr/lib/" "^/lib/"
+        DIRECTORIES ${_dependency_dirs}
+    LIBRARY DESTINATION "${_extension_native_dir}"
+    RUNTIME DESTINATION "${_extension_native_dir}"
+    FRAMEWORK DESTINATION "${_extension_native_dir}")
+install(DIRECTORY "$<TARGET_FILE_DIR:openvino::runtime>/"
+    DESTINATION "${_extension_native_dir}"
+    FILES_MATCHING
+        PATTERN "pkgconfig" EXCLUDE
+        PATTERN "*openvino*plugin*"
+        PATTERN "*openvino_tokenizers*"
+        PATTERN "*openvino_ir_frontend*")
+install(DIRECTORY "${_openvino_runtime_root}/3rdparty/tbb/lib/"
+    DESTINATION "${_extension_native_dir}"
+    FILES_MATCHING
+        PATTERN "cmake" EXCLUDE
+        PATTERN "pkgconfig" EXCLUDE
+        PATTERN "*tbb*.dll"
+        PATTERN "*tbb*.dylib"
+        PATTERN "*tbb*.so*")
+if(_openmp_runtime)
+    install(FILES "${_openmp_runtime}" DESTINATION "${_extension_native_dir}")
+endif()
+
+set(_extension_package "${CMAKE_BINARY_DIR}/openvino-ai-effects-${PROJECT_VERSION}.mext")
+add_custom_target(package_mext
+    COMMAND "${CMAKE_COMMAND}"
+        -DBUILD_DIR=${CMAKE_BINARY_DIR}
+        -DSTAGE_DIR=${CMAKE_BINARY_DIR}/mext
+        -DOUTPUT_FILE=${_extension_package}
+        -DCONFIG=$<CONFIG>
+        -P "${CMAKE_CURRENT_LIST_DIR}/cmake/package.cmake"
+    DEPENDS openvino
+    VERBATIM)
