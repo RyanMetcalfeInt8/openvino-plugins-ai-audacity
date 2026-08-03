@@ -11,6 +11,9 @@
 
 #include <openvino/openvino.hpp>
 
+#include "audio.h"
+#include "job.h"
+
 namespace openvino_audacity
 {
 namespace
@@ -113,6 +116,14 @@ void returnObject(ext_value &result, void *value)
 
 int32_t dispatch(std::string_view call, const ext_value *args, uint32_t count, ext_value &result)
 {
+   if (const int32_t status = dispatchAudio(call, args, count, result); status != EXT_STATUS_UNKNOWN_CALL)
+   {
+      return status;
+   }
+   if (const int32_t status = dispatchJob(call, args, count, result); status != EXT_STATUS_UNKNOWN_CALL)
+   {
+      return status;
+   }
    if (call == "devices.count")
    {
       if (count != 0)

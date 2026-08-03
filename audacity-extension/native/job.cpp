@@ -1,0 +1,141 @@
+// Copyright (C) 2026 Intel Corporation
+// SPDX-License-Identifier: GPL-3.0-only
+
+#include "job.h"
+
+#include <algorithm>
+#include <stdexcept>
+
+#include "dispatch.h"
+
+namespace openvino_audacity
+{
+namespace
+{
+Job &jobArgument(const ext_value *args, uint32_t count, uint32_t index)
+{
+   return nativeObject<Job>(argument(args, count, index, EXT_VALUE_OBJECT).as_object, NativeObject::Kind::Job);
+}
+} // namespace
+
+Job::Job() : NativeObject(Kind::Job) {}
+
+double Job::progress() const
+{
+   return mProgress.load(std::memory_order_relaxed);
+}
+
+void Job::cancel()
+{
+   mCancelled.store(true, std::memory_order_relaxed);
+}
+
+bool Job::cancelled() const
+{
+   return mCancelled.load(std::memory_order_relaxed);
+}
+
+size_t Job::outputCount() const
+{
+   return mOutputs.size();
+}
+
+const std::shared_ptr<AudioData> &Job::output(size_t index) const
+{
+   return mOutputs.at(index).audio;
+}
+
+const std::string &Job::outputName(size_t index) const
+{
+   return mOutputs.at(index).name;
+}
+
+void Job::setProgress(double value)
+{
+   mProgress.store(std::clamp(value, 0.0, 1.0), std::memory_order_relaxed);
+}
+
+void Job::addOutput(std::string name, std::shared_ptr<AudioData> audio)
+{
+   if (!audio)
+   {
+      throw std::invalid_argument("Invalid job output");
+   }
+   mOutputs.push_back({std::move(name), std::move(audio)});
+}
+
+int32_t dispatchJob(std::string_view call, const ext_value *args, uint32_t count, ext_value &result)
+{
+   if (call == "object.destroy")
+   {
+      if (count != 1)
+      {
+         return EXT_STATUS_INVALID_ARGUMENT;
+      }
+      delete static_cast<NativeObject *>(argument(args, count, 0, EXT_VALUE_OBJECT).as_object);
+      returnNone(result);
+      return EXT_STATUS_OK;
+   }
+   if (call == "job.run")
+   {
+      if (count != 1)
+      {
+         return EXT_STATUS_INVALID_ARGUMENT;
+      }
+      jobArgument(args, count, 0).run();
+      returnNone(result);
+      return EXT_STATUS_OK;
+   }
+   if (call == "job.progress")
+   {
+      if (count != 1)
+      {
+         return EXT_STATUS_INVALID_ARGUMENT;
+      }
+      returnNumber(result, jobArgument(args, count, 0).progress());
+      return EXT_STATUS_OK;
+   }
+   if (call == "job.cancel")
+   {
+      if (count != 1)
+      {
+         return EXT_STATUS_INVALID_ARGUMENT;
+      }
+      jobArgument(args, count, 0).cancel();
+      returnNone(result);
+      return EXT_STATUS_OK;
+   }
+   if (call == "job.outputCount")
+   {
+      if (count != 1)
+      {
+         return EXT_STATUS_INVALID_ARGUMENT;
+      }
+      returnNumber(result, static_cast<double>(jobArgument(args, count, 0).outputCount()));
+      return EXT_STATUS_OK;
+   }
+   if (call == "job.output" || call == "job.outputName")
+   {
+      if (count != 2)
+      {
+         return EXT_STATUS_INVALID_ARGUMENT;
+      }
+      auto &job = jobArgument(args, count, 0);
+      const auto index = static_cast<size_t>(numberArgument(args, count, 1));
+      if (index >= job.outputCount())
+      {
+         return EXT_STATUS_INVALID_ARGUMENT;
+      }
+      if (call == "job.output")
+      {
+         returnObject(result, new NativeAudio(job.output(index)));
+      }
+      else
+      {
+         returnString(result, job.outputName(index));
+      }
+      return EXT_STATUS_OK;
+   }
+   return EXT_STATUS_UNKNOWN_CALL;
+}
+} // namespace openvino_audacity

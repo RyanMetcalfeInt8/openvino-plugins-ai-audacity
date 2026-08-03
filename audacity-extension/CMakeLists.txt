@@ -4,9 +4,14 @@
 find_package(OpenVINO REQUIRED COMPONENTS Runtime)
 
 add_library(openvino MODULE
+    native/audio.cpp
+    native/audio.h
     native/dispatch.cpp
     native/dispatch.h
     native/extension_api.h
+    native/job.cpp
+    native/job.h
+    native/native_object.h
 )
 
 target_compile_features(openvino PRIVATE cxx_std_17)
