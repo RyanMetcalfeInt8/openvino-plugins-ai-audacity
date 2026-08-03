@@ -1,0 +1,97 @@
+{
+    "uri": "audacity://extensions/intel/openvino",
+    "type": "macros",
+    "title": "OpenVINO AI Effects",
+    "description": "AI audio effects powered by Intel OpenVINO",
+    "version": "4.2.0",
+    "actions": [],
+    "contributes": {
+        "audacity.preferences": [
+            {
+                "id": "modelRoot",
+                "title": "Model folder",
+                "description": "Folder containing installed OpenVINO models",
+                "type": "directory",
+                "default": "${GENERIC_DATA}/openvino-models"
+            },
+            {
+                "id": "cacheRoot",
+                "title": "Compiled model cache",
+                "description": "Folder used to cache compiled models",
+                "type": "directory",
+                "default": "${GENERIC_DATA}/openvino-model-cache"
+            },
+            {
+                "id": "enableCache",
+                "title": "Enable compiled model cache",
+                "type": "bool",
+                "default": true
+            }
+        ],
+        "audacity.effects": [
+            {
+                "id": "noise-suppression",
+                "title": "OpenVINO Noise Suppression",
+                "description": "Reduces background noise using an installed OpenVINO model",
+                "vendor": "Intel Corporation",
+                "group": "effect",
+                "script": "js/noise-suppression.js",
+                "factory": "createNoiseSuppression"
+            },
+            {
+                "id": "music-separation",
+                "title": "OpenVINO Music Separation",
+                "description": "Separates selected music into stems",
+                "vendor": "Intel Corporation",
+                "group": "effect",
+                "script": "js/music-separation.js",
+                "factory": "createMusicSeparation"
+            },
+            {
+                "id": "music-restoration",
+                "title": "OpenVINO Music Restoration",
+                "description": "Restores selected music using an installed OpenVINO model",
+                "vendor": "Intel Corporation",
+                "group": "effect",
+                "script": "js/music-restoration.js",
+                "factory": "createMusicRestoration"
+            },
+            {
+                "id": "reverb-removal",
+                "title": "OpenVINO Reverb Removal",
+                "description": "Removes reverb from selected audio",
+                "vendor": "Intel Corporation",
+                "group": "effect",
+                "script": "js/reverb-removal.js",
+                "factory": "createReverbRemoval"
+            },
+            {
+                "id": "super-resolution",
+                "title": "OpenVINO Super Resolution",
+                "description": "Generates a higher-bandwidth version of selected audio",
+                "vendor": "Intel Corporation",
+                "group": "effect",
+                "script": "js/super-resolution.js",
+                "factory": "createSuperResolution"
+            },
+            {
+                "id": "whisper-transcription",
+                "title": "OpenVINO Whisper Transcription",
+                "description": "Transcribes selected speech into a label track",
+                "vendor": "Intel Corporation",
+                "group": "analyze",
+                "script": "js/whisper.js",
+                "factory": "createWhisper"
+            },
+            {
+                "id": "text-to-speech",
+                "title": "OpenVINO Text-to-Speech",
+                "description": "Generates speech from text or selected labels",
+                "vendor": "Intel Corporation",
+                "group": "generate",
+                "script": "js/text-to-speech.js",
+                "factory": "createTextToSpeech"
+            }
+        ]
+    }
+}
