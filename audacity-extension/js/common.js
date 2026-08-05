@@ -3,7 +3,7 @@ const preferences = require("Audacity.Preferences")
 const project = require("Audacity.Project")
 
 function openLibrary() {
-    const library = native.open("openvino")
+    const library = native.open("openvino_ai_effects")
     if (!library)
         throw new Error("The OpenVINO native library could not be loaded")
     return library

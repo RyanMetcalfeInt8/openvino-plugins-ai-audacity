@@ -58,7 +58,9 @@ target_compile_features(openvino PRIVATE cxx_std_17)
 target_compile_options(openvino PRIVATE ${TORCH_CXX_FLAGS})
 target_include_directories(openvino PRIVATE ../mod-openvino)
 target_link_libraries(openvino PRIVATE openvino::runtime openvino::genai ${TORCH_LIBRARIES})
-set_target_properties(openvino PROPERTIES PREFIX "")
+set_target_properties(openvino PROPERTIES
+    PREFIX ""
+    OUTPUT_NAME "openvino_ai_effects")
 
 if(APPLE)
     set(_extension_platform macos)
@@ -85,14 +87,27 @@ endif()
 
 set(_extension_native_dir "platform/${_extension_platform}/${_extension_architecture}")
 get_filename_component(_openvino_runtime_root "${OpenVINO_DIR}/.." ABSOLUTE)
+if(WIN32)
+    set(_tbb_runtime_dir "${_openvino_runtime_root}/3rdparty/tbb/bin")
+else()
+    set(_tbb_runtime_dir "${_openvino_runtime_root}/3rdparty/tbb/lib")
+endif()
 set(_dependency_dirs
     "$<TARGET_FILE_DIR:openvino::runtime>"
-    "${_openvino_runtime_root}/3rdparty/tbb/lib"
+    "${_tbb_runtime_dir}"
     "${TORCH_INSTALL_PREFIX}/lib")
 find_library(_openmp_runtime NAMES omp libomp)
 if(_openmp_runtime)
     get_filename_component(_openmp_dir "${_openmp_runtime}" DIRECTORY)
     list(APPEND _dependency_dirs "${_openmp_dir}")
+endif()
+set(_system_runtime_excludes
+    "^/System/Library/"
+    "^/usr/lib/"
+    "^/lib/")
+if(WIN32)
+    list(APPEND _system_runtime_excludes
+        ".*[/\\\\][Ss][Yy][Ss][Tt][Ee][Mm]32[/\\\\].*\\.dll")
 endif()
 
 install(FILES manifest.json DESTINATION .)
@@ -100,7 +115,7 @@ install(DIRECTORY js DESTINATION .)
 install(TARGETS openvino
     RUNTIME_DEPENDENCIES
         PRE_EXCLUDE_REGEXES "api-ms-" "ext-ms-" "libomp" "libtbb"
-        POST_EXCLUDE_REGEXES "^/System/Library/" "^/usr/lib/" "^/lib/"
+        POST_EXCLUDE_REGEXES ${_system_runtime_excludes}
         DIRECTORIES ${_dependency_dirs}
     LIBRARY DESTINATION "${_extension_native_dir}"
     RUNTIME DESTINATION "${_extension_native_dir}"
@@ -112,7 +127,7 @@ install(DIRECTORY "$<TARGET_FILE_DIR:openvino::runtime>/"
         PATTERN "*openvino*plugin*"
         PATTERN "*openvino_tokenizers*"
         PATTERN "*openvino_ir_frontend*")
-install(DIRECTORY "${_openvino_runtime_root}/3rdparty/tbb/lib/"
+install(DIRECTORY "${_tbb_runtime_dir}/"
     DESTINATION "${_extension_native_dir}"
     FILES_MATCHING
         PATTERN "cmake" EXCLUDE
