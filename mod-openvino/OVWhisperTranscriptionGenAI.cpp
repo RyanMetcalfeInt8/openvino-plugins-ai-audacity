@@ -40,7 +40,7 @@
 #include "OVStringUtils.h"
 
 #include <openvino/openvino.hpp>
-#include "openvino/genai/whisper_pipeline.hpp"
+#include "openvino/genai/automatic_speech_recognition/pipeline.hpp"
 
 #include "OVModelManagerUI.h"
 
@@ -496,7 +496,7 @@ bool EffectOVWhisperTranscriptionGenAI::Whisper(std::vector<float>& mono_samples
    bool ret = true;
 
    std::string device_name = mSupportedDevices[m_deviceSelectionChoice];
-   std::cout << "Creating ov::genai::WhisperPipeline with device = " << device_name << std::endl;
+   std::cout << "Creating ov::genai::ASRPipeline with device = " << device_name << std::endl;
 
    std::string ui_whisper_model_name = mSupportedModels[m_modelSelectionChoice];
    auto model_collection = OVModelManager::instance().GetModelCollection(OVModelManager::WhisperName());
@@ -516,7 +516,7 @@ bool EffectOVWhisperTranscriptionGenAI::Whisper(std::vector<float>& mono_samples
    auto whisper_model_path = retrieved_model_info->installation_path;
    std::cout << "whisper_model_path = " << whisper_model_path << std::endl;
 
-   std::shared_ptr< ov::genai::WhisperPipeline > pipeline;
+   std::shared_ptr< ov::genai::ASRPipeline > pipeline;
 
    ov::AnyMap properties;
    if (OpenVINOPluginSettings::ReadEnableCache() && device_name != "CPU") {
@@ -532,7 +532,7 @@ bool EffectOVWhisperTranscriptionGenAI::Whisper(std::vector<float>& mono_samples
 
       auto init_whisper_fut = std::async(std::launch::async, [&whisper_model_path, &device_name, &properties]() {
          OVLocaleWorkaround wa;
-         return std::make_shared< ov::genai::WhisperPipeline >(whisper_model_path, device_name, properties);
+         return std::make_shared< ov::genai::ASRPipeline >(whisper_model_path, device_name, properties);
          });
 
       do {
@@ -559,7 +559,7 @@ bool EffectOVWhisperTranscriptionGenAI::Whisper(std::vector<float>& mono_samples
       throw std::runtime_error("Whisper GenAI creation / initialization failed");
    }
 
-   ov::genai::WhisperGenerationConfig config = pipeline->get_generation_config();
+   ov::genai::ASRGenerationConfig config = pipeline->get_generation_config();
    config.max_new_tokens = SIZE_MAX;
 
    if (config.is_multilingual)
@@ -643,7 +643,12 @@ bool EffectOVWhisperTranscriptionGenAI::Whisper(std::vector<float>& mono_samples
 
    auto result = whisper_parallel_run_future.get();
 
-   for (auto& chunk : *result.chunks) {
+   if (!result.chunks || result.chunks->empty()) {
+      // Nothing transcribed (e.g. silence) - no labels to add.
+      return ret;
+   }
+
+   for (auto& chunk : result.chunks->front()) {
       double start = chunk.start_ts + start_time;
       double end = chunk.end_ts + start_time;
       auto wxText = wxString::FromUTF8(chunk.text);
