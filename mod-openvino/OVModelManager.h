@@ -111,6 +111,10 @@ public:
    static const std::string MusicRestorationName() { return "Music Restoration"; }
    static const std::string TtsName() { return "Text-to-Speech"; }
 
+   // Not an effect: a 'supporting' category of models that effects can use
+   // optionally (e.g., Whisper Transcription uses VAD to find speech segments).
+   static const std::string VadName() { return "Voice Activity Detection"; }
+
    static OVModelManager& instance() {
       static OVModelManager instance;
       return instance;

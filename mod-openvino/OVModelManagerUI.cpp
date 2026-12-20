@@ -413,7 +413,8 @@ ModelManagerDialog::ModelManagerDialog(wxWindow* parent)
       OVModelManager::ReverbRemovalName(),
       OVModelManager::SuperResName(),
       OVModelManager::TtsName(),
-      OVModelManager::WhisperName()
+      OVModelManager::WhisperName(),
+      OVModelManager::VadName()
       };
 
    for (const auto& s : allSections) {

@@ -50,6 +50,9 @@ const char* ResolveModelInfoFromKey(const std::string& info_key)
    if (info_key == "text_to_speech_kokoro_82m")
       return text_to_speech_kokoro_82m;
 
+   if (info_key == "voice_activity_detection_fsmn_vad")
+      return voice_activity_detection_fsmn_vad;
+
    if (info_key == "whisper_transcription_info")
       return whisper_transcription_info;
 
@@ -236,6 +239,16 @@ static std::shared_ptr< OVModelManager::ModelCollection > populate_tts()
       [](const model_download_manifest::ModelInfo&) { return true; });
 }
 
+static std::shared_ptr< OVModelManager::ModelCollection > populate_vad()
+{
+   return BuildManifestCollection(
+      OVModelManager::VadName(),
+      [](const model_download_manifest::ModelInfo& source_model) {
+         return std::string(ResolveModelInfoFromKey(source_model.info_key));
+      },
+      [](const model_download_manifest::ModelInfo&) { return true; });
+}
+
 void OVModelManager::_populate_model_collection()
 {
    mModelCollection.insert({ MusicSepName(), populate_music_separation() });
@@ -245,4 +258,5 @@ void OVModelManager::_populate_model_collection()
    mModelCollection.insert({ ReverbRemovalName(), populate_reverb_removal() });
    mModelCollection.insert({ MusicRestorationName(), populate_music_restoration() });
    mModelCollection.insert({ TtsName(), populate_tts() });
+   mModelCollection.insert({ VadName(), populate_vad() });
 }

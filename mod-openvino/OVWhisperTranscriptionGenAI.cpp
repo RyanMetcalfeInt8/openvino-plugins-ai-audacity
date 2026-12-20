@@ -41,6 +41,7 @@
 
 #include <openvino/openvino.hpp>
 #include "openvino/genai/automatic_speech_recognition/pipeline.hpp"
+#include "openvino/genai/automatic_speech_recognition/voice_activity_detector.hpp"
 
 #include "OVModelManagerUI.h"
 
@@ -446,11 +447,53 @@ bool EffectOVWhisperTranscriptionGenAI::UpdateProgress(double perc)
    return mIsCancelled;
 }
 
+namespace {
+
+// A label produced by a transcription run. Times are in seconds, relative to the
+// start of the audio that was handed to Whisper().
+struct WhisperLabelEntry
+{
+   double start_ts;
+   double end_ts;
+   std::string text;
+};
+
+// Shared state between the worker thread (that runs Whisper) and the UI polling loop.
+struct WhisperRunContext
+{
+   std::mutex& mutex;
+   bool& is_cancelled;
+   float& progress_frac;
+   std::string& progress_message;
+
+   bool IsCancelled() const
+   {
+      std::lock_guard<std::mutex> guard(mutex);
+      return is_cancelled;
+   }
+
+   // Sets the progress fraction and returns true if the user cancelled.
+   bool UpdateProgress(double perc) const
+   {
+      std::lock_guard<std::mutex> guard(mutex);
+      progress_frac = static_cast<float>(perc);
+      return is_cancelled;
+   }
+
+   void SetMessage(const std::string& message) const
+   {
+      std::lock_guard<std::mutex> guard(mutex);
+      progress_message = message;
+   }
+};
+
+// Used when VAD is *not* enabled. ASRPipeline processes the audio in 30-second chunks, and
+// this streamer gets called back once per chunk, which is used to estimate progress.
 class CustomWhisperStreamer : public ov::genai::StreamerBase
 {
 public:
-   CustomWhisperStreamer(EffectOVWhisperTranscriptionGenAI *effect, size_t total_samples)
-   : _effect(effect) {
+   CustomWhisperStreamer(const WhisperRunContext& ctx, size_t total_samples)
+   : _ctx(ctx) {
 
       //first calculate the total time in seconds
       size_t total_time = total_samples / 16000;
@@ -462,11 +505,11 @@ public:
       _total_expected_callbacks = (total_time / 30) + 1;
 
    }
-   ov::genai::StreamingStatus write(int64_t token) {
+   ov::genai::StreamingStatus write(int64_t token) override {
       return ov::genai::StreamingStatus::RUNNING;
    }
 
-   ov::genai::StreamingStatus write(const std::vector<int64_t>& tokens) {
+   ov::genai::StreamingStatus write(const std::vector<int64_t>& tokens) override {
       _n_write_calls++;
       double perc_complete = static_cast<double>(_n_write_calls) / static_cast<double>(_total_expected_callbacks);
 
@@ -474,22 +517,150 @@ public:
          perc_complete = 1;
       }
 
-      auto bCancelled = _effect->UpdateProgress(perc_complete);
+      auto bCancelled = _ctx.UpdateProgress(perc_complete);
       if (bCancelled) {
          return ov::genai::StreamingStatus::CANCEL;
       }
       return ov::genai::StreamingStatus::RUNNING;
    }
 
-   virtual void end() {
+   void end() override {
    }
 
 private:
-   EffectOVWhisperTranscriptionGenAI* _effect;
+   WhisperRunContext _ctx;
    int _total_expected_callbacks;
    int _n_write_calls = 0;
-
 };
+
+// Used when VAD is enabled. Progress is tracked per VAD segment, so this streamer
+// only exists to allow cancelling an in-flight ASRPipeline::generate() call.
+class CancelOnlyWhisperStreamer : public ov::genai::StreamerBase
+{
+public:
+   explicit CancelOnlyWhisperStreamer(const WhisperRunContext& ctx)
+   : _ctx(ctx) {}
+
+   ov::genai::StreamingStatus write(int64_t token) override {
+      return ov::genai::StreamingStatus::RUNNING;
+   }
+
+   ov::genai::StreamingStatus write(const std::vector<int64_t>& tokens) override {
+      return _ctx.IsCancelled() ? ov::genai::StreamingStatus::CANCEL : ov::genai::StreamingStatus::RUNNING;
+   }
+
+   void end() override {}
+
+private:
+   WhisperRunContext _ctx;
+};
+
+// Returns the path of the first installed VAD model (as reported by the model manager),
+// or an empty string if none are installed.
+std::string FindInstalledVadModelPath()
+{
+   auto collection = OVModelManager::instance().GetModelCollection(OVModelManager::VadName());
+   for (const auto& model_info : collection->models) {
+      if (model_info && model_info->installed) {
+         return model_info->installation_path;
+      }
+   }
+   return {};
+}
+
+struct VadParams
+{
+   int max_end_silence_ms;
+   int max_segment_ms;
+   float speech_noise_threshold;
+};
+
+// Transcribe the entire audio in one ASRPipeline::generate() call. Labels come from the
+// timestamps that Whisper itself generates. (config.return_timestamps must be true)
+std::vector<WhisperLabelEntry> RunWhisperWholeSelection(
+   const WhisperRunContext& ctx,
+   ov::genai::ASRPipeline& pipeline,
+   const ov::genai::ASRGenerationConfig& config,
+   const std::vector<float>& mono_samples)
+{
+   OVLocaleWorkaround wa;
+
+   ctx.SetMessage("Running Whisper Transcription using OpenVINO");
+   auto streamer = std::make_shared< CustomWhisperStreamer >(ctx, mono_samples.size());
+   auto result = pipeline.generate(mono_samples, config, streamer);
+
+   std::vector<WhisperLabelEntry> entries;
+   if (result.chunks && !result.chunks->empty()) {
+      for (const auto& chunk : result.chunks->front()) {
+         entries.push_back({ chunk.start_ts, chunk.end_ts, chunk.text });
+      }
+   }
+   return entries;
+}
+
+// Run VAD over the audio, then transcribe each detected speech segment separately. Labels come
+// exclusively from the VAD timestamps. (config.return_timestamps should be false)
+std::vector<WhisperLabelEntry> RunWhisperWithVad(
+   const WhisperRunContext& ctx,
+   ov::genai::ASRPipeline& pipeline,
+   const ov::genai::ASRGenerationConfig& config,
+   const std::vector<float>& mono_samples,
+   const std::string& vad_model_path,
+   const VadParams& vad_params)
+{
+   OVLocaleWorkaround wa;
+
+   ctx.SetMessage("Detecting speech (VAD)");
+
+   // 1. Run VAD over the whole selection. Timestamps are in seconds relative to mono_samples[0].
+   std::vector<ov::genai::SpeechTimestamp> vad_segments;
+   {
+      ov::genai::VAD vad(vad_model_path, "CPU");
+      auto vad_results = vad.get_speech_timestamps(
+         mono_samples,
+         ov::genai::max_end_silence_time_ms(static_cast<size_t>(vad_params.max_end_silence_ms)),
+         ov::genai::max_single_segment_time_ms(static_cast<size_t>(vad_params.max_segment_ms)),
+         ov::genai::speech_noise_threshold(static_cast<double>(vad_params.speech_noise_threshold)));
+      if (!vad_results.empty())
+         vad_segments = std::move(vad_results.front());
+   }
+
+   std::cout << "VAD found " << vad_segments.size() << " speech segment(s)" << std::endl;
+
+   // 2. Transcribe each VAD segment separately.
+   auto streamer = std::make_shared< CancelOnlyWhisperStreamer >(ctx);
+   std::vector<WhisperLabelEntry> entries;
+   const size_t total_segments = vad_segments.size();
+   for (size_t i = 0; i < total_segments; i++)
+   {
+      if (ctx.IsCancelled())
+         break;
+
+      ctx.SetMessage("Running Whisper Transcription using OpenVINO (segment " +
+         std::to_string(i + 1) + " of " + std::to_string(total_segments) + ")");
+
+      const auto& seg = vad_segments[i];
+      size_t s0 = static_cast<size_t>(std::max(0.0, seg.start_ts) * 16000.0);
+      size_t s1 = static_cast<size_t>(std::max(0.0, seg.end_ts) * 16000.0);
+      s0 = std::min(s0, mono_samples.size());
+      s1 = std::min(s1, mono_samples.size());
+      if (s1 <= s0)
+         continue;
+
+      std::vector<float> segment_audio(mono_samples.begin() + s0, mono_samples.begin() + s1);
+
+      auto result = pipeline.generate(segment_audio, config, streamer);
+
+      std::string text = result.texts.empty() ? std::string{} : result.texts.front();
+      entries.push_back({ seg.start_ts, seg.end_ts, std::move(text) });
+
+      ctx.UpdateProgress(static_cast<double>(i + 1) / static_cast<double>(total_segments));
+   }
+
+   return entries;
+}
+
+} // anonymous namespace
 
 bool EffectOVWhisperTranscriptionGenAI::Whisper(std::vector<float>& mono_samples, LabelTrack* lt0, double start_time)
 {
@@ -611,20 +782,39 @@ bool EffectOVWhisperTranscriptionGenAI::Whisper(std::vector<float>& mono_samples
       config.hotwords = mHotwords;
    }
 
-   config.return_timestamps = true;
-
-   std::shared_ptr< CustomWhisperStreamer > streamer = std::make_shared< CustomWhisperStreamer>(this, mono_samples.size());
-
+   WhisperRunContext ctx{ mMutex, mIsCancelled, mProgressFrac, mProgMessage };
    mProgressFrac = 0.0;
    mProgMessage = "Running Whisper Transcription using OpenVINO";
 
-   auto whisper_parallel_run_future = std::async(std::launch::async,
-      [this, &pipeline, &mono_samples, &config, &streamer]
+   std::function< std::vector<WhisperLabelEntry>() > run_task;
+   if (mUseVad)
+   {
+      auto vad_model_path = FindInstalledVadModelPath();
+      if (vad_model_path.empty())
       {
-         OVLocaleWorkaround wa;
-         return pipeline->generate(mono_samples, config, streamer);
+         throw std::runtime_error("Voice Activity Detection is enabled, but no VAD model is installed. "
+            "Disable it, or install a VAD model using the Model Manager.");
       }
-   );
+      std::cout << "vad_model_path = " << vad_model_path << std::endl;
+
+      // Label times come exclusively from VAD, so Whisper timestamps are not needed.
+      config.return_timestamps = false;
+
+      const VadParams vad_params{ mVadMaxEndSilenceMs, mVadMaxSegmentMs, mVadSpeechNoiseThreshold };
+      run_task = [&ctx, &pipeline, &config, &mono_samples, vad_model_path, vad_params]() {
+         return RunWhisperWithVad(ctx, *pipeline, config, mono_samples, vad_model_path, vad_params);
+      };
+   }
+   else
+   {
+      config.return_timestamps = true;
+
+      run_task = [&ctx, &pipeline, &config, &mono_samples]() {
+         return RunWhisperWholeSelection(ctx, *pipeline, config, mono_samples);
+      };
+   }
+
+   auto whisper_parallel_run_future = std::async(std::launch::async, run_task);
 
    std::future_status status;
    do {
@@ -641,18 +831,19 @@ bool EffectOVWhisperTranscriptionGenAI::Whisper(std::vector<float>& mono_samples
 
    } while (status != std::future_status::ready);
 
-   auto result = whisper_parallel_run_future.get();
+   auto label_entries = whisper_parallel_run_future.get();
 
-   if (!result.chunks || result.chunks->empty()) {
-      // Nothing transcribed (e.g. silence) - no labels to add.
-      return ret;
-   }
+   // Note: if nothing was transcribed (e.g. silence / no speech detected), there are no labels to add.
+   for (auto& entry : label_entries) {
+      auto wxText = wxString::FromUTF8(entry.text);
+      if (mUseVad)
+      {
+         wxText = wxText.Trim(true).Trim(false);
+         if (wxText.empty())
+            continue;
+      }
 
-   for (auto& chunk : result.chunks->front()) {
-      double start = chunk.start_ts + start_time;
-      double end = chunk.end_ts + start_time;
-      auto wxText = wxString::FromUTF8(chunk.text);
-      lt0->AddLabel(SelectedRegion(start, end), wxText);
+      lt0->AddLabel(SelectedRegion(entry.start_ts + start_time, entry.end_ts + start_time), wxText);
    }
 
    return ret;
@@ -730,8 +921,17 @@ bool EffectOVWhisperTranscriptionGenAI::TransferDataFromWindow(EffectSettings&)
 
    mInitialPrompt = audacity::ToUTF8(mInitialPromptCtrl->GetLineText(0));
    mHotwords = audacity::ToUTF8(mHotwordsCtrl->GetLineText(0));
+   mUseVad = mUseVadCheckbox && mUseVadCheckbox->IsEnabled() && mUseVadCheckbox->GetValue();
 
    return true;
+}
+
+void EffectOVWhisperTranscriptionGenAI::UpdateVadControlsEnabled()
+{
+   const bool enable = mUseVadCheckbox && mUseVadCheckbox->IsEnabled() && mUseVadCheckbox->GetValue();
+   if (mVadMaxEndSilenceCtrl) mVadMaxEndSilenceCtrl->Enable(enable);
+   if (mVadMaxSegmentCtrl) mVadMaxSegmentCtrl->Enable(enable);
+   if (mVadThresholdCtrl) mVadThresholdCtrl->Enable(enable);
 }
 
 void EffectOVWhisperTranscriptionGenAI::OnModelManagerButtonClicked(wxCommandEvent& evt)
@@ -839,6 +1039,27 @@ std::unique_ptr<EffectEditor> EffectOVWhisperTranscriptionGenAI::PopulateOrExcha
       }
       S.EndMultiColumn();
 
+      // Voice activity detection (basic option)
+      S.StartMultiColumn(2, wxLEFT);
+      {
+         const bool vad_installed = !FindInstalledVadModelPath().empty();
+         if (!vad_installed)
+            mUseVad = false;
+
+         mUseVadCheckbox = S.Id(ID_Type_UseVad)
+            .AddCheckBox(XXO("Use Voice Activity Detection:"), mUseVad);
+         if (!vad_installed)
+         {
+            mUseVadCheckbox->Enable(false);
+            mUseVadCheckbox->SetToolTip(_("No VAD model is installed. See the 'Voice Activity Detection' section of the Model Manager."));
+         }
+         else
+         {
+            mUseVadCheckbox->SetToolTip(_("Detect speech segments first, and transcribe each one separately. Labels are placed at the detected speech boundaries."));
+         }
+      }
+      S.EndMultiColumn();
+
       //advanced options
       S.StartMultiColumn(2, wxLEFT);
       {
@@ -855,6 +1076,32 @@ std::unique_ptr<EffectEditor> EffectOVWhisperTranscriptionGenAI::PopulateOrExcha
 
          mHotwordsCtrl = S.Style(wxTE_LEFT)
             .AddTextBox(XXO("Hotwords:"), wxString(mHotwords), 30);
+
+         mVadMaxEndSilenceCtrl = S.Name(XO("VAD End Silence (ms)"))
+            .Validator<IntegerValidator<int>>(&mVadMaxEndSilenceMs,
+               NumValidatorStyle::DEFAULT,
+               100,
+               5000)
+            .AddTextBox(XO("VAD End Silence (ms):"), L"", 12);
+
+         mVadMaxSegmentCtrl = S.Name(XO("VAD Max Segment (ms)"))
+            .Validator<IntegerValidator<int>>(&mVadMaxSegmentMs,
+               NumValidatorStyle::DEFAULT,
+               1000,
+               30000)
+            .AddTextBox(XO("VAD Max Segment (ms):"), L"", 12);
+
+         mVadThresholdCtrl = S.Name(XO("VAD Speech/Noise Threshold"))
+            .Validator<FloatingPointValidator<float>>(
+               2, &mVadSpeechNoiseThreshold,
+               NumValidatorStyle::NO_TRAILING_ZEROES,
+               0.0f,
+               1.0f)
+            .AddTextBox(XO("VAD Speech/Noise Threshold:"), L"", 12);
+
+         // The VAD parameters only apply when VAD is enabled.
+         mUseVadCheckbox->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) { UpdateVadControlsEnabled(); });
+         UpdateVadControlsEnabled();
       }
       S.EndMultiColumn();
 

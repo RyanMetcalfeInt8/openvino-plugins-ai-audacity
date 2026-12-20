@@ -77,7 +77,8 @@ private:
       ID_Type_Language = 10003,
       ID_Type_AdvancedCheckbox = 10004,
       ID_Type_DeviceInfoButton = 10005,
-      ID_Type_ModelManagerButton = 10006
+      ID_Type_ModelManagerButton = 10006,
+      ID_Type_UseVad = 10007
    };
 
    wxChoice* mTypeChoiceDeviceCtrl;
@@ -125,6 +126,19 @@ private:
 
    std::string mHotwords = "";
    wxTextCtrl* mHotwordsCtrl = nullptr;
+
+   // Voice activity detection (VAD). When enabled, VAD is run first and each detected speech
+   // segment is transcribed separately. Only available if a VAD model is installed.
+   bool mUseVad = true;
+   wxCheckBox* mUseVadCheckbox = nullptr;
+   wxTextCtrl* mVadMaxEndSilenceCtrl = nullptr;
+   wxTextCtrl* mVadMaxSegmentCtrl = nullptr;
+   wxTextCtrl* mVadThresholdCtrl = nullptr;
+   void UpdateVadControlsEnabled();
+
+   int mVadMaxEndSilenceMs = 800;
+   int mVadMaxSegmentMs = 20000;
+   float mVadSpeechNoiseThreshold = 0.6f;
 
    std::vector<std::pair<std::string, std::string>> m_simple_to_full_device_map;
 

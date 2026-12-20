@@ -260,6 +260,15 @@ inline constexpr ModelFileInfo kFiles_text_to_speech_kokoro_82m[] = {
 
 inline constexpr const char* const* kDependencies_text_to_speech_kokoro_82m = nullptr;
 
+inline constexpr ModelFileInfo kFiles_voice_activity_detection_fsmn_vad[] = {
+   { "config.json", "", 0ULL },
+   { "openvino_model.xml", "", 0ULL },
+   { "openvino_model.bin", "", 0ULL },
+   { "am.mvn", "", 0ULL },
+};
+
+inline constexpr const char* const* kDependencies_voice_activity_detection_fsmn_vad = nullptr;
+
 inline constexpr ModelFileInfo kFiles_whisper_base_fp16[] = {
    { "added_tokens.json", "9715fd2243b6f06a5858b5e32950d2853f73dd5bc201aafcf76f5082a2d8acd1", 34604ULL },
    { "config.json", "7580357cd33e60d3c453b90b6ab4d78606cbc5de32cc2da8df873468dcfac237", 1320ULL },
@@ -922,6 +931,20 @@ inline constexpr ModelInfo kModels[] = {
       0,
       kFiles_text_to_speech_kokoro_82m,
       sizeof(kFiles_text_to_speech_kokoro_82m) / sizeof(kFiles_text_to_speech_kokoro_82m[0])
+   },
+   {
+      "Voice Activity Detection",
+      "voice_activity_detection_fsmn_vad",
+      "FSMN-VAD",
+      "voice_activity_detection_fsmn_vad",
+      "",
+      "",
+      "?download=true",
+      "voice_activity_detection/fsmn-vad-ov",
+      kDependencies_voice_activity_detection_fsmn_vad,
+      0,
+      kFiles_voice_activity_detection_fsmn_vad,
+      sizeof(kFiles_voice_activity_detection_fsmn_vad) / sizeof(kFiles_voice_activity_detection_fsmn_vad[0])
    },
    {
       "Whisper Transcription",

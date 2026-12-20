@@ -1,0 +1,22 @@
+{
+  "sources": {},
+  "file_sets": {
+    "fsmn_vad_files": [
+      "config.json",
+      "openvino_model.xml",
+      "openvino_model.bin",
+      "am.mvn"
+    ]
+  },
+  "models": [
+    {
+      "effect": "Voice Activity Detection",
+      "id": "voice_activity_detection_fsmn_vad",
+      "name": "FSMN-VAD",
+      "info_key": "voice_activity_detection_fsmn_vad",
+      "base_url": "",
+      "relative_path": "voice_activity_detection/fsmn-vad-ov",
+      "file_set": "fsmn_vad_files"
+    }
+  ]
+}

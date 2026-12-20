@@ -189,6 +189,15 @@ const char* text_to_speech_kokoro_82m = R"md(
 <p><a href="https://choosealicense.com/licenses/apache-2.0/">Apache-2.0</a></p>
 )md";
 
+const char* voice_activity_detection_fsmn_vad = R"md(
+<h1>FSMN-VAD</h1>
+<p>A voice activity detection (VAD) model, based on the official <a href="https://huggingface.co/funasr/fsmn-vad">funasr/fsmn-vad</a> checkpoint.</p>
+<p>This is a <em>supporting</em> model. It isn't an effect on its own. Instead, effects that can benefit from knowing where speech is (such as <strong>Whisper Transcription</strong>) use it to find the start / end of each speech segment, so that silence and non-speech audio can be skipped.</p>
+<p>Unfortunately, a pre-converted OpenVINO version of this model is not yet available for download.</p>
+<p>If you want to try converting it yourself, use the <code>genai-cli</code> export tool from <a href="https://github.com/openvinotoolkit/openvino.genai">OpenVINO GenAI</a> to export the <code>funasr/fsmn-vad</code> checkpoint. The exported folder (named <code>fsmn-vad-ov</code>) must contain <code>config.json</code>, <code>openvino_model.xml</code>, <code>openvino_model.bin</code> and <code>am.mvn</code>.</p>
+<p>Place this folder in <code>openvino-models/voice_activity_detection/</code>, and restart Audacity. After this, the model should show up as 'Installed', and effects that support VAD will allow it to be enabled.</p>
+)md";
+
 const char* whisper_transcription_info = R"md(
 <h2>Quantization Guide</h2>
 <p>The Whisper models available to use with this project come in three <em>quantization</em> variants: <em>FP16</em>, <em>INT8</em>, &amp; <em>INT4</em>.</p>
