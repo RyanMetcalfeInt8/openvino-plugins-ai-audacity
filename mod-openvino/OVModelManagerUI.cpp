@@ -413,7 +413,7 @@ ModelManagerDialog::ModelManagerDialog(wxWindow* parent)
       OVModelManager::ReverbRemovalName(),
       OVModelManager::SuperResName(),
       OVModelManager::TtsName(),
-      OVModelManager::WhisperName(),
+      OVModelManager::SpeechToTextName(),
       OVModelManager::VadName()
       };
 

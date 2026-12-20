@@ -197,7 +197,7 @@ static std::shared_ptr< OVModelManager::ModelCollection > populate_music_restora
 static std::shared_ptr< OVModelManager::ModelCollection > populate_whisper()
 {
    return BuildManifestCollection(
-      OVModelManager::WhisperName(),
+      OVModelManager::SpeechToTextName(),
       [](const model_download_manifest::ModelInfo& source_model) {
          std::string info = "<h1>" + std::string(source_model.model_name) + "</h1>\n\n";
          info += "<p>" + WhisperQuickDescription(source_model.model_id) + "</p>";
@@ -254,7 +254,7 @@ void OVModelManager::_populate_model_collection()
    mModelCollection.insert({ MusicSepName(), populate_music_separation() });
    mModelCollection.insert({ NoiseSuppressName(), populate_noise_suppression() });
    mModelCollection.insert({ SuperResName(), populate_super_resolution() });
-   mModelCollection.insert({ WhisperName(), populate_whisper() });
+   mModelCollection.insert({ SpeechToTextName(), populate_whisper() });
    mModelCollection.insert({ ReverbRemovalName(), populate_reverb_removal() });
    mModelCollection.insert({ MusicRestorationName(), populate_music_restoration() });
    mModelCollection.insert({ TtsName(), populate_tts() });

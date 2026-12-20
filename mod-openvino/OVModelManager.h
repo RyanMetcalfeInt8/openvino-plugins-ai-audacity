@@ -106,13 +106,13 @@ public:
    static const std::string MusicSepName() { return "Music Separation"; };
    static const std::string NoiseSuppressName() { return "Noise Suppression"; }
    static const std::string SuperResName() { return "Super Resolution"; }
-   static const std::string WhisperName() { return "Whisper Transcription"; }
+   static const std::string SpeechToTextName() { return "Speech-to-Text"; }
    static const std::string ReverbRemovalName() { return "Reverb Removal"; }
    static const std::string MusicRestorationName() { return "Music Restoration"; }
    static const std::string TtsName() { return "Text-to-Speech"; }
 
    // Not an effect: a 'supporting' category of models that effects can use
-   // optionally (e.g., Whisper Transcription uses VAD to find speech segments).
+   // optionally (e.g., Speech-to-Text uses VAD to find speech segments).
    static const std::string VadName() { return "Voice Activity Detection"; }
 
    static OVModelManager& instance() {

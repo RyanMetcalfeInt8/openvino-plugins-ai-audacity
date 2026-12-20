@@ -947,7 +947,7 @@ inline constexpr ModelInfo kModels[] = {
       sizeof(kFiles_voice_activity_detection_fsmn_vad) / sizeof(kFiles_voice_activity_detection_fsmn_vad[0])
    },
    {
-      "Whisper Transcription",
+      "Speech-to-Text",
       "whisper_base_fp16",
       "Whisper Base (FP16)",
       "whisper_transcription_info",
@@ -961,7 +961,7 @@ inline constexpr ModelInfo kModels[] = {
       sizeof(kFiles_whisper_base_fp16) / sizeof(kFiles_whisper_base_fp16[0])
    },
    {
-      "Whisper Transcription",
+      "Speech-to-Text",
       "whisper_base_int8",
       "Whisper Base (INT8)",
       "whisper_transcription_info",
@@ -975,7 +975,7 @@ inline constexpr ModelInfo kModels[] = {
       sizeof(kFiles_whisper_base_int8) / sizeof(kFiles_whisper_base_int8[0])
    },
    {
-      "Whisper Transcription",
+      "Speech-to-Text",
       "whisper_base_int4",
       "Whisper Base (INT4)",
       "whisper_transcription_info",
@@ -989,7 +989,7 @@ inline constexpr ModelInfo kModels[] = {
       sizeof(kFiles_whisper_base_int4) / sizeof(kFiles_whisper_base_int4[0])
    },
    {
-      "Whisper Transcription",
+      "Speech-to-Text",
       "whisper_medium_fp16",
       "Whisper Medium (FP16)",
       "whisper_transcription_info",
@@ -1003,7 +1003,7 @@ inline constexpr ModelInfo kModels[] = {
       sizeof(kFiles_whisper_medium_fp16) / sizeof(kFiles_whisper_medium_fp16[0])
    },
    {
-      "Whisper Transcription",
+      "Speech-to-Text",
       "whisper_medium_int8",
       "Whisper Medium (INT8)",
       "whisper_transcription_info",
@@ -1017,7 +1017,7 @@ inline constexpr ModelInfo kModels[] = {
       sizeof(kFiles_whisper_medium_int8) / sizeof(kFiles_whisper_medium_int8[0])
    },
    {
-      "Whisper Transcription",
+      "Speech-to-Text",
       "whisper_medium_int4",
       "Whisper Medium (INT4)",
       "whisper_transcription_info",
@@ -1031,7 +1031,7 @@ inline constexpr ModelInfo kModels[] = {
       sizeof(kFiles_whisper_medium_int4) / sizeof(kFiles_whisper_medium_int4[0])
    },
    {
-      "Whisper Transcription",
+      "Speech-to-Text",
       "whisper_large_v2_fp16",
       "Whisper Large V2 (FP16)",
       "whisper_transcription_info",
@@ -1045,7 +1045,7 @@ inline constexpr ModelInfo kModels[] = {
       sizeof(kFiles_whisper_large_v2_fp16) / sizeof(kFiles_whisper_large_v2_fp16[0])
    },
    {
-      "Whisper Transcription",
+      "Speech-to-Text",
       "whisper_large_v2_int8",
       "Whisper Large V2 (INT8)",
       "whisper_transcription_info",
@@ -1059,7 +1059,7 @@ inline constexpr ModelInfo kModels[] = {
       sizeof(kFiles_whisper_large_v2_int8) / sizeof(kFiles_whisper_large_v2_int8[0])
    },
    {
-      "Whisper Transcription",
+      "Speech-to-Text",
       "whisper_large_v2_int4",
       "Whisper Large V2 (INT4)",
       "whisper_transcription_info",
@@ -1073,7 +1073,7 @@ inline constexpr ModelInfo kModels[] = {
       sizeof(kFiles_whisper_large_v2_int4) / sizeof(kFiles_whisper_large_v2_int4[0])
    },
    {
-      "Whisper Transcription",
+      "Speech-to-Text",
       "whisper_large_v3_fp16",
       "Whisper Large V3 (FP16)",
       "whisper_transcription_info",
@@ -1087,7 +1087,7 @@ inline constexpr ModelInfo kModels[] = {
       sizeof(kFiles_whisper_large_v3_fp16) / sizeof(kFiles_whisper_large_v3_fp16[0])
    },
    {
-      "Whisper Transcription",
+      "Speech-to-Text",
       "whisper_large_v3_int8",
       "Whisper Large V3 (INT8)",
       "whisper_transcription_info",
@@ -1101,7 +1101,7 @@ inline constexpr ModelInfo kModels[] = {
       sizeof(kFiles_whisper_large_v3_int8) / sizeof(kFiles_whisper_large_v3_int8[0])
    },
    {
-      "Whisper Transcription",
+      "Speech-to-Text",
       "whisper_large_v3_int4",
       "Whisper Large V3 (INT4)",
       "whisper_transcription_info",
@@ -1115,7 +1115,7 @@ inline constexpr ModelInfo kModels[] = {
       sizeof(kFiles_whisper_large_v3_int4) / sizeof(kFiles_whisper_large_v3_int4[0])
    },
    {
-      "Whisper Transcription",
+      "Speech-to-Text",
       "distil_whisper_large_v3_fp16",
       "Distil-Whisper Large V3 (FP16)",
       "whisper_transcription_info",
@@ -1129,7 +1129,7 @@ inline constexpr ModelInfo kModels[] = {
       sizeof(kFiles_distil_whisper_large_v3_fp16) / sizeof(kFiles_distil_whisper_large_v3_fp16[0])
    },
    {
-      "Whisper Transcription",
+      "Speech-to-Text",
       "distil_whisper_large_v3_int8",
       "Distil-Whisper Large V3 (INT8)",
       "whisper_transcription_info",
@@ -1143,7 +1143,7 @@ inline constexpr ModelInfo kModels[] = {
       sizeof(kFiles_distil_whisper_large_v3_int8) / sizeof(kFiles_distil_whisper_large_v3_int8[0])
    },
    {
-      "Whisper Transcription",
+      "Speech-to-Text",
       "distil_whisper_large_v3_int4",
       "Distil-Whisper Large V3 (INT4)",
       "whisper_transcription_info",
@@ -1157,7 +1157,7 @@ inline constexpr ModelInfo kModels[] = {
       sizeof(kFiles_distil_whisper_large_v3_int4) / sizeof(kFiles_distil_whisper_large_v3_int4[0])
    },
    {
-      "Whisper Transcription",
+      "Speech-to-Text",
       "whisper_large_v3_turbo_fp16",
       "Whisper Large V3 Turbo (FP16)",
       "whisper_transcription_info",
@@ -1171,7 +1171,7 @@ inline constexpr ModelInfo kModels[] = {
       sizeof(kFiles_whisper_large_v3_turbo_fp16) / sizeof(kFiles_whisper_large_v3_turbo_fp16[0])
    },
    {
-      "Whisper Transcription",
+      "Speech-to-Text",
       "whisper_large_v3_turbo_int8",
       "Whisper Large V3 Turbo (INT8)",
       "whisper_transcription_info",
@@ -1185,7 +1185,7 @@ inline constexpr ModelInfo kModels[] = {
       sizeof(kFiles_whisper_large_v3_turbo_int8) / sizeof(kFiles_whisper_large_v3_turbo_int8[0])
    },
    {
-      "Whisper Transcription",
+      "Speech-to-Text",
       "whisper_large_v3_turbo_int4",
       "Whisper Large V3 Turbo (INT4)",
       "whisper_transcription_info",

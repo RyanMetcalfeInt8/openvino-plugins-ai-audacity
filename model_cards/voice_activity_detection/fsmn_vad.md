@@ -2,7 +2,7 @@
 
 A voice activity detection (VAD) model, based on the official [funasr/fsmn-vad](https://huggingface.co/funasr/fsmn-vad) checkpoint.
 
-This is a *supporting* model. It isn't an effect on its own. Instead, effects that can benefit from knowing where speech is (such as **Whisper Transcription**) use it to find the start / end of each speech segment, so that silence and non-speech audio can be skipped.
+This is a *supporting* model. It isn't an effect on its own. Instead, effects that can benefit from knowing where speech is (such as **Speech-to-Text**) use it to find the start / end of each speech segment, so that silence and non-speech audio can be skipped.
 
 Unfortunately, a pre-converted OpenVINO version of this model is not yet available for download.
 

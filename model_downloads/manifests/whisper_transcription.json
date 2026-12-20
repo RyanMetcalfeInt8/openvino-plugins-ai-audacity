@@ -22,7 +22,7 @@
   },
   "models": [
     {
-      "effect": "Whisper Transcription",
+      "effect": "Speech-to-Text",
       "id": "whisper_base_fp16",
       "name": "Whisper Base (FP16)",
       "info_key": "whisper_transcription_info",
@@ -31,7 +31,7 @@
       "file_set": "whisper_bundle"
     },
     {
-      "effect": "Whisper Transcription",
+      "effect": "Speech-to-Text",
       "id": "whisper_base_int8",
       "name": "Whisper Base (INT8)",
       "info_key": "whisper_transcription_info",
@@ -40,7 +40,7 @@
       "file_set": "whisper_bundle"
     },
     {
-      "effect": "Whisper Transcription",
+      "effect": "Speech-to-Text",
       "id": "whisper_base_int4",
       "name": "Whisper Base (INT4)",
       "info_key": "whisper_transcription_info",
@@ -49,7 +49,7 @@
       "file_set": "whisper_bundle"
     },
     {
-      "effect": "Whisper Transcription",
+      "effect": "Speech-to-Text",
       "id": "whisper_medium_fp16",
       "name": "Whisper Medium (FP16)",
       "info_key": "whisper_transcription_info",
@@ -58,7 +58,7 @@
       "file_set": "whisper_bundle"
     },
     {
-      "effect": "Whisper Transcription",
+      "effect": "Speech-to-Text",
       "id": "whisper_medium_int8",
       "name": "Whisper Medium (INT8)",
       "info_key": "whisper_transcription_info",
@@ -67,7 +67,7 @@
       "file_set": "whisper_bundle"
     },
     {
-      "effect": "Whisper Transcription",
+      "effect": "Speech-to-Text",
       "id": "whisper_medium_int4",
       "name": "Whisper Medium (INT4)",
       "info_key": "whisper_transcription_info",
@@ -76,7 +76,7 @@
       "file_set": "whisper_bundle"
     },
     {
-      "effect": "Whisper Transcription",
+      "effect": "Speech-to-Text",
       "id": "whisper_large_v2_fp16",
       "name": "Whisper Large V2 (FP16)",
       "info_key": "whisper_transcription_info",
@@ -85,7 +85,7 @@
       "file_set": "whisper_bundle"
     },
     {
-      "effect": "Whisper Transcription",
+      "effect": "Speech-to-Text",
       "id": "whisper_large_v2_int8",
       "name": "Whisper Large V2 (INT8)",
       "info_key": "whisper_transcription_info",
@@ -94,7 +94,7 @@
       "file_set": "whisper_bundle"
     },
     {
-      "effect": "Whisper Transcription",
+      "effect": "Speech-to-Text",
       "id": "whisper_large_v2_int4",
       "name": "Whisper Large V2 (INT4)",
       "info_key": "whisper_transcription_info",
@@ -103,7 +103,7 @@
       "file_set": "whisper_bundle"
     },
     {
-      "effect": "Whisper Transcription",
+      "effect": "Speech-to-Text",
       "id": "whisper_large_v3_fp16",
       "name": "Whisper Large V3 (FP16)",
       "info_key": "whisper_transcription_info",
@@ -112,7 +112,7 @@
       "file_set": "whisper_bundle"
     },
     {
-      "effect": "Whisper Transcription",
+      "effect": "Speech-to-Text",
       "id": "whisper_large_v3_int8",
       "name": "Whisper Large V3 (INT8)",
       "info_key": "whisper_transcription_info",
@@ -121,7 +121,7 @@
       "file_set": "whisper_bundle"
     },
     {
-      "effect": "Whisper Transcription",
+      "effect": "Speech-to-Text",
       "id": "whisper_large_v3_int4",
       "name": "Whisper Large V3 (INT4)",
       "info_key": "whisper_transcription_info",
@@ -130,7 +130,7 @@
       "file_set": "whisper_bundle"
     },
     {
-      "effect": "Whisper Transcription",
+      "effect": "Speech-to-Text",
       "id": "distil_whisper_large_v3_fp16",
       "name": "Distil-Whisper Large V3 (FP16)",
       "info_key": "whisper_transcription_info",
@@ -139,7 +139,7 @@
       "file_set": "whisper_bundle"
     },
     {
-      "effect": "Whisper Transcription",
+      "effect": "Speech-to-Text",
       "id": "distil_whisper_large_v3_int8",
       "name": "Distil-Whisper Large V3 (INT8)",
       "info_key": "whisper_transcription_info",
@@ -148,7 +148,7 @@
       "file_set": "whisper_bundle"
     },
     {
-      "effect": "Whisper Transcription",
+      "effect": "Speech-to-Text",
       "id": "distil_whisper_large_v3_int4",
       "name": "Distil-Whisper Large V3 (INT4)",
       "info_key": "whisper_transcription_info",
@@ -157,7 +157,7 @@
       "file_set": "whisper_bundle"
     },
     {
-      "effect": "Whisper Transcription",
+      "effect": "Speech-to-Text",
       "id": "whisper_large_v3_turbo_fp16",
       "name": "Whisper Large V3 Turbo (FP16)",
       "info_key": "whisper_transcription_info",
@@ -166,7 +166,7 @@
       "file_set": "whisper_bundle"
     },
     {
-      "effect": "Whisper Transcription",
+      "effect": "Speech-to-Text",
       "id": "whisper_large_v3_turbo_int8",
       "name": "Whisper Large V3 Turbo (INT8)",
       "info_key": "whisper_transcription_info",
@@ -175,7 +175,7 @@
       "file_set": "whisper_bundle"
     },
     {
-      "effect": "Whisper Transcription",
+      "effect": "Speech-to-Text",
       "id": "whisper_large_v3_turbo_int4",
       "name": "Whisper Large V3 Turbo (INT4)",
       "info_key": "whisper_transcription_info",

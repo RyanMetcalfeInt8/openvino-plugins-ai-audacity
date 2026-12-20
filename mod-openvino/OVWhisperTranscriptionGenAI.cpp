@@ -154,7 +154,7 @@ static const std::vector< ovgenai_whisper_lang_entry > g_lang_entries = {
 };
 
 const ComponentInterfaceSymbol EffectOVWhisperTranscriptionGenAI::Symbol
-{ XO("Whisper Transcription") };
+{ wxT("Whisper Transcription"), XO("Speech-to-Text") };
 
 namespace { BuiltinEffectsModule::Registration< EffectOVWhisperTranscriptionGenAI > reg; }
 
@@ -244,7 +244,7 @@ bool EffectOVWhisperTranscriptionGenAI::Process(EffectInstance&, EffectSettings&
       if (mSupportedModels.empty())
       {
          EffectUIServices::DoMessageBox(*this,
-            XO("Whisper Transcription failed. There doesn't seem to be any whisper models installed."),
+            XO("Speech-to-Text failed. There don't seem to be any speech recognition models installed."),
             wxICON_STOP,
             XO("Error"));
          return false;
@@ -305,7 +305,7 @@ bool EffectOVWhisperTranscriptionGenAI::Process(EffectInstance&, EffectSettings&
          }
       }
 
-      mProgress->SetMessage(XO("Running Whisper Transcription using OpenVINO"));
+      mProgress->SetMessage(XO("Running Speech-to-Text using OpenVINO"));
 
       //finally, run whisper
       for (auto pOutWaveTrack : outputs.Get().Selected<WaveTrack>())
@@ -331,9 +331,9 @@ bool EffectOVWhisperTranscriptionGenAI::Process(EffectInstance&, EffectSettings&
       return bGoodResult;
    }
    catch (const std::exception& error) {
-      wxLogError("In Whisper Transcription Effect, exception: %s", error.what());
+      wxLogError("In Speech-to-Text Effect, exception: %s", error.what());
       EffectUIServices::DoMessageBox(*this,
-         XO("Whisper Transcription failed. See details in Help->Diagnostics->Show Log..."),
+         XO("Speech-to-Text failed. See details in Help->Diagnostics->Show Log..."),
          wxICON_STOP,
          XO("Error"));
    }
@@ -585,7 +585,7 @@ std::vector<WhisperLabelEntry> RunWhisperWholeSelection(
 {
    OVLocaleWorkaround wa;
 
-   ctx.SetMessage("Running Whisper Transcription using OpenVINO");
+   ctx.SetMessage("Running Speech-to-Text using OpenVINO");
    auto streamer = std::make_shared< CustomWhisperStreamer >(ctx, mono_samples.size());
    auto result = pipeline.generate(mono_samples, config, streamer);
 
@@ -636,7 +636,7 @@ std::vector<WhisperLabelEntry> RunWhisperWithVad(
       if (ctx.IsCancelled())
          break;
 
-      ctx.SetMessage("Running Whisper Transcription using OpenVINO (segment " +
+      ctx.SetMessage("Running Speech-to-Text using OpenVINO (segment " +
          std::to_string(i + 1) + " of " + std::to_string(total_segments) + ")");
 
       const auto& seg = vad_segments[i];
@@ -670,7 +670,7 @@ bool EffectOVWhisperTranscriptionGenAI::Whisper(std::vector<float>& mono_samples
    std::cout << "Creating ov::genai::ASRPipeline with device = " << device_name << std::endl;
 
    std::string ui_whisper_model_name = mSupportedModels[m_modelSelectionChoice];
-   auto model_collection = OVModelManager::instance().GetModelCollection(OVModelManager::WhisperName());
+   auto model_collection = OVModelManager::instance().GetModelCollection(OVModelManager::SpeechToTextName());
 
    std::shared_ptr< OVModelManager::ModelInfo > retrieved_model_info;
    for (auto model_info : model_collection->models) {
@@ -710,7 +710,7 @@ bool EffectOVWhisperTranscriptionGenAI::Whisper(std::vector<float>& mono_samples
          using namespace std::chrono_literals;
          status = init_whisper_fut.wait_for(0.5s);
          {
-            std::string message = "Loading Whisper AI Model for " + device_name + "...";
+            std::string message = "Loading AI Model for " + device_name + "...";
             if (total_time > 10)
             {
                message += " (This could take a while if this is the first time running this feature with this device)";
@@ -727,7 +727,7 @@ bool EffectOVWhisperTranscriptionGenAI::Whisper(std::vector<float>& mono_samples
 
    if (!pipeline)
    {
-      throw std::runtime_error("Whisper GenAI creation / initialization failed");
+      throw std::runtime_error("Speech recognition pipeline creation / initialization failed");
    }
 
    ov::genai::ASRGenerationConfig config = pipeline->get_generation_config();
@@ -784,7 +784,7 @@ bool EffectOVWhisperTranscriptionGenAI::Whisper(std::vector<float>& mono_samples
 
    WhisperRunContext ctx{ mMutex, mIsCancelled, mProgressFrac, mProgMessage };
    mProgressFrac = 0.0;
-   mProgMessage = "Running Whisper Transcription using OpenVINO";
+   mProgMessage = "Running Speech-to-Text using OpenVINO";
 
    std::function< std::vector<WhisperLabelEntry>() > run_task;
    if (mUseVad)
@@ -905,7 +905,7 @@ bool EffectOVWhisperTranscriptionGenAI::TransferDataToWindow(const EffectSetting
 
    if (mGuiModelSelections.empty())
    {
-      wxLogInfo("OpenVINO Whisper Transcription has no models installed.");
+      wxLogInfo("OpenVINO Speech-to-Text has no models installed.");
       EffectEditor::EnableApply(mUIParent, false);
    }
 
@@ -945,7 +945,7 @@ std::unique_ptr<EffectEditor> EffectOVWhisperTranscriptionGenAI::PopulateOrExcha
 {
    mUIParent = S.GetParent();
 
-   auto collection = OVModelManager::instance().GetModelCollection(OVModelManager::WhisperName());
+   auto collection = OVModelManager::instance().GetModelCollection(OVModelManager::SpeechToTextName());
    for (auto& model_info : collection->models) {
       if (model_info->installed) {
          if (std::find(mSupportedModels.begin(), mSupportedModels.end(), model_info->model_name) == mSupportedModels.end()) {
@@ -983,7 +983,7 @@ std::unique_ptr<EffectEditor> EffectOVWhisperTranscriptionGenAI::PopulateOrExcha
          });
       };
 
-   OVModelManager::instance().register_installed_callback(OVModelManager::WhisperName(), callback);
+   OVModelManager::instance().register_installed_callback(OVModelManager::SpeechToTextName(), callback);
 
    S.AddSpace(0, 5);
    S.StartVerticalLay();
@@ -1018,7 +1018,7 @@ std::unique_ptr<EffectEditor> EffectOVWhisperTranscriptionGenAI::PopulateOrExcha
          mTypeChoiceModelCtrl = S.Id(ID_Type_Model)
             .MinSize({ -1, -1 })
             .Validator<wxGenericValidator>(&m_modelSelectionChoice)
-            .AddChoice(XXO("Whisper Model:"),
+            .AddChoice(XXO("Model:"),
                Msgids(mGuiModelSelections.data(), mGuiModelSelections.size()));
       }
       S.EndMultiColumn();
