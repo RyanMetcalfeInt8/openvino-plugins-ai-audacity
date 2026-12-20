@@ -17,15 +17,15 @@ class wxSizer;
 #include <wx/weakref.h>
 
 
-class EffectOVWhisperTranscriptionGenAI final : public StatefulEffect, public StatefulEffectUIServices
+class EffectOVSpeechToTextGenAI final : public StatefulEffect, public StatefulEffectUIServices
 {
 public:
-   //static inline EffectOVWhisperTranscription*
-   //   FetchParameters(EffectOVWhisperTranscription& e, EffectSettings&) { return &e; }
+   //static inline EffectOVSpeechToText*
+   //   FetchParameters(EffectOVSpeechToText& e, EffectSettings&) { return &e; }
    static const ComponentInterfaceSymbol Symbol;
 
-   EffectOVWhisperTranscriptionGenAI();
-   virtual ~EffectOVWhisperTranscriptionGenAI();
+   EffectOVSpeechToTextGenAI();
+   virtual ~EffectOVSpeechToTextGenAI();
 
    // ComponentInterface implementation
 
@@ -64,8 +64,8 @@ private:
    //const EffectParameterMethods& Parameters() const override;
    bool ProcessStereoToMono(sampleCount& curTime, sampleCount totalTime, WaveTrack& track);
 
-   bool ProcessWhisper(WaveTrack* mono, LabelTrack* lt0);
-   bool Whisper(std::vector<float>& mono_samples, LabelTrack* lt0, double start_time);
+   bool ProcessSpeechToText(WaveTrack* mono, LabelTrack* lt0);
+   bool Transcribe(std::vector<float>& mono_samples, LabelTrack* lt0, double start_time);
 
    wxWeakRef<wxWindow> mUIParent{};
 

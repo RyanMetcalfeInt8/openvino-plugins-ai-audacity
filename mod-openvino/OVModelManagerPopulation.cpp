@@ -53,8 +53,8 @@ const char* ResolveModelInfoFromKey(const std::string& info_key)
    if (info_key == "voice_activity_detection_fsmn_vad")
       return voice_activity_detection_fsmn_vad;
 
-   if (info_key == "whisper_transcription_info")
-      return whisper_transcription_info;
+   if (info_key == "speech_to_text_whisper")
+      return speech_to_text_whisper;
 
    return "";
 }
@@ -194,15 +194,21 @@ static std::shared_ptr< OVModelManager::ModelCollection > populate_music_restora
       [](const model_download_manifest::ModelInfo&) { return true; });
 }
 
-static std::shared_ptr< OVModelManager::ModelCollection > populate_whisper()
+static std::shared_ptr< OVModelManager::ModelCollection > populate_speech_to_text()
 {
    return BuildManifestCollection(
       OVModelManager::SpeechToTextName(),
       [](const model_download_manifest::ModelInfo& source_model) {
-         std::string info = "<h1>" + std::string(source_model.model_name) + "</h1>\n\n";
-         info += "<p>" + WhisperQuickDescription(source_model.model_id) + "</p>";
-         info += whisper_transcription_info;
-         return info;
+         // Whisper models share a quick-description + the Whisper variant guide. Other model
+         // families (added later) resolve their model card directly from info_key.
+         if (std::string(source_model.info_key) == "speech_to_text_whisper")
+         {
+            std::string info = "<h1>" + std::string(source_model.model_name) + "</h1>\n\n";
+            info += "<p>" + WhisperQuickDescription(source_model.model_id) + "</p>";
+            info += speech_to_text_whisper;
+            return info;
+         }
+         return std::string(ResolveModelInfoFromKey(source_model.info_key));
       },
       [](const model_download_manifest::ModelInfo&) { return true; });
 }
@@ -254,7 +260,7 @@ void OVModelManager::_populate_model_collection()
    mModelCollection.insert({ MusicSepName(), populate_music_separation() });
    mModelCollection.insert({ NoiseSuppressName(), populate_noise_suppression() });
    mModelCollection.insert({ SuperResName(), populate_super_resolution() });
-   mModelCollection.insert({ SpeechToTextName(), populate_whisper() });
+   mModelCollection.insert({ SpeechToTextName(), populate_speech_to_text() });
    mModelCollection.insert({ ReverbRemovalName(), populate_reverb_removal() });
    mModelCollection.insert({ MusicRestorationName(), populate_music_restoration() });
    mModelCollection.insert({ TtsName(), populate_tts() });

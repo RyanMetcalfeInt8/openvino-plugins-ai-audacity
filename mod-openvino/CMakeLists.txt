@@ -85,8 +85,8 @@ set( SOURCES
       OVMusicRestoration.h
       OVTextToSpeechGenAI.cpp
       OVTextToSpeechGenAI.h
-      OVWhisperTranscriptionGenAI.cpp
-      OVWhisperTranscriptionGenAI.h
+      OVSpeechToTextGenAI.cpp
+      OVSpeechToTextGenAI.h
       OpenVINO.cpp
       OpenVINOPluginPrefs.h
       OpenVINOPluginPrefs.cpp

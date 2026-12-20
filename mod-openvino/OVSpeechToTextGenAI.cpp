@@ -1,7 +1,7 @@
 // Copyright (C) 2023 Intel Corporation
 // SPDX-License-Identifier: GPL-3.0-only
 
-#include "OVWhisperTranscriptionGenAI.h"
+#include "OVSpeechToTextGenAI.h"
 #include "OpenVINOPluginPrefs.h"
 #include "LoadEffects.h"
 #include "WaveTrack.h"
@@ -153,10 +153,10 @@ static const std::vector< ovgenai_whisper_lang_entry > g_lang_entries = {
     { "yoruba", "<|yo|>" },
 };
 
-const ComponentInterfaceSymbol EffectOVWhisperTranscriptionGenAI::Symbol
+const ComponentInterfaceSymbol EffectOVSpeechToTextGenAI::Symbol
 { wxT("Whisper Transcription"), XO("Speech-to-Text") };
 
-namespace { BuiltinEffectsModule::Registration< EffectOVWhisperTranscriptionGenAI > reg; }
+namespace { BuiltinEffectsModule::Registration< EffectOVSpeechToTextGenAI > reg; }
 
 // hack to get around 'AddAnalysisTrack' and 'ModifyAnalysisTrack' not tagged with AUDACITY_DLL_API
 static std::shared_ptr<AddedAnalysisTrack> MyAddAnalysisTrack(
@@ -166,13 +166,13 @@ static std::shared_ptr<AddedAnalysisTrack> MyAddAnalysisTrack(
    { safenew AddedAnalysisTrack{ &effect, name } };
 }
 
-BEGIN_EVENT_TABLE(EffectOVWhisperTranscriptionGenAI, wxEvtHandler)
-    EVT_CHECKBOX(ID_Type_AdvancedCheckbox, EffectOVWhisperTranscriptionGenAI::OnAdvancedCheckboxChanged)
-    EVT_BUTTON(ID_Type_DeviceInfoButton, EffectOVWhisperTranscriptionGenAI::OnDeviceInfoButtonClicked)
-    EVT_BUTTON(ID_Type_ModelManagerButton, EffectOVWhisperTranscriptionGenAI::OnModelManagerButtonClicked)
+BEGIN_EVENT_TABLE(EffectOVSpeechToTextGenAI, wxEvtHandler)
+    EVT_CHECKBOX(ID_Type_AdvancedCheckbox, EffectOVSpeechToTextGenAI::OnAdvancedCheckboxChanged)
+    EVT_BUTTON(ID_Type_DeviceInfoButton, EffectOVSpeechToTextGenAI::OnDeviceInfoButtonClicked)
+    EVT_BUTTON(ID_Type_ModelManagerButton, EffectOVSpeechToTextGenAI::OnModelManagerButtonClicked)
 END_EVENT_TABLE()
 
-EffectOVWhisperTranscriptionGenAI::EffectOVWhisperTranscriptionGenAI()
+EffectOVSpeechToTextGenAI::EffectOVSpeechToTextGenAI()
 {
    ov::Core core;
    auto devices = core.get_available_devices();
@@ -211,31 +211,31 @@ EffectOVWhisperTranscriptionGenAI::EffectOVWhisperTranscriptionGenAI()
    }
 }
 
-EffectOVWhisperTranscriptionGenAI::~EffectOVWhisperTranscriptionGenAI()
+EffectOVSpeechToTextGenAI::~EffectOVSpeechToTextGenAI()
 {
 }
 
-ComponentInterfaceSymbol EffectOVWhisperTranscriptionGenAI::GetSymbol() const
+ComponentInterfaceSymbol EffectOVSpeechToTextGenAI::GetSymbol() const
 {
    return Symbol;
 }
 
-TranslatableString EffectOVWhisperTranscriptionGenAI::GetDescription() const
+TranslatableString EffectOVSpeechToTextGenAI::GetDescription() const
 {
    return XO("Creates a label track with transcribed text from spoken audio");
 }
 
-VendorSymbol EffectOVWhisperTranscriptionGenAI::GetVendor() const
+VendorSymbol EffectOVSpeechToTextGenAI::GetVendor() const
 {
    return XO("OpenVINO AI Effects");
 }
 
-EffectType EffectOVWhisperTranscriptionGenAI::GetType() const
+EffectType EffectOVSpeechToTextGenAI::GetType() const
 {
    return EffectTypeAnalyze;
 }
 
-bool EffectOVWhisperTranscriptionGenAI::Process(EffectInstance&, EffectSettings&)
+bool EffectOVSpeechToTextGenAI::Process(EffectInstance&, EffectSettings&)
 {
    try
    {
@@ -252,7 +252,7 @@ bool EffectOVWhisperTranscriptionGenAI::Process(EffectInstance&, EffectSettings&
 
 
       //  two label tracks, making the transition at each speaker turn.
-      auto whisper_model_variant = mSupportedModels[m_modelSelectionChoice];
+      auto model_variant = mSupportedModels[m_modelSelectionChoice];
 
       // Do not use mWaveTracks here.  We will possibly DELETE tracks,
       // so we must use the "real" tracklist.
@@ -271,7 +271,7 @@ bool EffectOVWhisperTranscriptionGenAI::Process(EffectInstance&, EffectSettings&
       LabelTrack* lt0{};
       std::string label_track_name = "Transcription";
 
-      label_track_name = label_track_name + "(" + whisper_model_variant + ")";
+      label_track_name = label_track_name + "(" + model_variant + ")";
       addedTrack0 = (MyAddAnalysisTrack(*this, label_track_name)), lt0 = addedTrack0->get();
 
       //resample all tracks to 16khz
@@ -310,7 +310,7 @@ bool EffectOVWhisperTranscriptionGenAI::Process(EffectInstance&, EffectSettings&
       //finally, run whisper
       for (auto pOutWaveTrack : outputs.Get().Selected<WaveTrack>())
       {
-         bGoodResult = ProcessWhisper(pOutWaveTrack, lt0);
+         bGoodResult = ProcessSpeechToText(pOutWaveTrack, lt0);
 
          if (!bGoodResult || mIsCancelled)
             break;
@@ -341,7 +341,7 @@ bool EffectOVWhisperTranscriptionGenAI::Process(EffectInstance&, EffectSettings&
    return false;
 }
 
-bool EffectOVWhisperTranscriptionGenAI::ProcessStereoToMono(sampleCount& curTime, sampleCount totalTime, WaveTrack& track)
+bool EffectOVSpeechToTextGenAI::ProcessStereoToMono(sampleCount& curTime, sampleCount totalTime, WaveTrack& track)
 {
    auto idealBlockLen = track.GetMaxBlockSize() * 2;
    bool bResult = true;
@@ -392,7 +392,7 @@ bool EffectOVWhisperTranscriptionGenAI::ProcessStereoToMono(sampleCount& curTime
    return bResult;
 }
 
-bool EffectOVWhisperTranscriptionGenAI::ProcessWhisper(WaveTrack* mono, LabelTrack* lt0)
+bool EffectOVSpeechToTextGenAI::ProcessSpeechToText(WaveTrack* mono, LabelTrack* lt0)
 {
    double trackStart = mono->GetStartTime();
    double trackEnd = mono->GetEndTime();
@@ -428,7 +428,7 @@ bool EffectOVWhisperTranscriptionGenAI::ProcessWhisper(WaveTrack* mono, LabelTra
             std::to_string(total_samples) + " samples");
       }
 
-      ret = Whisper(mono_samples, lt0, label_time_offset);
+      ret = Transcribe(mono_samples, lt0, label_time_offset);
    }
    else
    {
@@ -439,7 +439,7 @@ bool EffectOVWhisperTranscriptionGenAI::ProcessWhisper(WaveTrack* mono, LabelTra
    return ret;
 }
 
-bool EffectOVWhisperTranscriptionGenAI::UpdateProgress(double perc)
+bool EffectOVSpeechToTextGenAI::UpdateProgress(double perc)
 {
    std::lock_guard<std::mutex> guard(mMutex);
    mProgressFrac = perc;
@@ -450,8 +450,8 @@ bool EffectOVWhisperTranscriptionGenAI::UpdateProgress(double perc)
 namespace {
 
 // A label produced by a transcription run. Times are in seconds, relative to the
-// start of the audio that was handed to Whisper().
-struct WhisperLabelEntry
+// start of the audio that was handed to Transcribe().
+struct AsrLabelEntry
 {
    double start_ts;
    double end_ts;
@@ -459,7 +459,7 @@ struct WhisperLabelEntry
 };
 
 // Shared state between the worker thread (that runs Whisper) and the UI polling loop.
-struct WhisperRunContext
+struct AsrRunContext
 {
    std::mutex& mutex;
    bool& is_cancelled;
@@ -489,10 +489,10 @@ struct WhisperRunContext
 
 // Used when VAD is *not* enabled. ASRPipeline processes the audio in 30-second chunks, and
 // this streamer gets called back once per chunk, which is used to estimate progress.
-class CustomWhisperStreamer : public ov::genai::StreamerBase
+class ProgressEstimatingStreamer : public ov::genai::StreamerBase
 {
 public:
-   CustomWhisperStreamer(const WhisperRunContext& ctx, size_t total_samples)
+   ProgressEstimatingStreamer(const AsrRunContext& ctx, size_t total_samples)
    : _ctx(ctx) {
 
       //first calculate the total time in seconds
@@ -528,17 +528,17 @@ public:
    }
 
 private:
-   WhisperRunContext _ctx;
+   AsrRunContext _ctx;
    int _total_expected_callbacks;
    int _n_write_calls = 0;
 };
 
 // Used when VAD is enabled. Progress is tracked per VAD segment, so this streamer
 // only exists to allow cancelling an in-flight ASRPipeline::generate() call.
-class CancelOnlyWhisperStreamer : public ov::genai::StreamerBase
+class CancelOnlyStreamer : public ov::genai::StreamerBase
 {
 public:
-   explicit CancelOnlyWhisperStreamer(const WhisperRunContext& ctx)
+   explicit CancelOnlyStreamer(const AsrRunContext& ctx)
    : _ctx(ctx) {}
 
    ov::genai::StreamingStatus write(int64_t token) override {
@@ -552,7 +552,7 @@ public:
    void end() override {}
 
 private:
-   WhisperRunContext _ctx;
+   AsrRunContext _ctx;
 };
 
 // Returns the path of the first installed VAD model (as reported by the model manager),
@@ -577,8 +577,8 @@ struct VadParams
 
 // Transcribe the entire audio in one ASRPipeline::generate() call. Labels come from the
 // timestamps that Whisper itself generates. (config.return_timestamps must be true)
-std::vector<WhisperLabelEntry> RunWhisperWholeSelection(
-   const WhisperRunContext& ctx,
+std::vector<AsrLabelEntry> RunAsrWholeSelection(
+   const AsrRunContext& ctx,
    ov::genai::ASRPipeline& pipeline,
    const ov::genai::ASRGenerationConfig& config,
    const std::vector<float>& mono_samples)
@@ -586,10 +586,10 @@ std::vector<WhisperLabelEntry> RunWhisperWholeSelection(
    OVLocaleWorkaround wa;
 
    ctx.SetMessage("Running Speech-to-Text using OpenVINO");
-   auto streamer = std::make_shared< CustomWhisperStreamer >(ctx, mono_samples.size());
+   auto streamer = std::make_shared< ProgressEstimatingStreamer >(ctx, mono_samples.size());
    auto result = pipeline.generate(mono_samples, config, streamer);
 
-   std::vector<WhisperLabelEntry> entries;
+   std::vector<AsrLabelEntry> entries;
    if (result.chunks && !result.chunks->empty()) {
       for (const auto& chunk : result.chunks->front()) {
          entries.push_back({ chunk.start_ts, chunk.end_ts, chunk.text });
@@ -600,8 +600,8 @@ std::vector<WhisperLabelEntry> RunWhisperWholeSelection(
 
 // Run VAD over the audio, then transcribe each detected speech segment separately. Labels come
 // exclusively from the VAD timestamps. (config.return_timestamps should be false)
-std::vector<WhisperLabelEntry> RunWhisperWithVad(
-   const WhisperRunContext& ctx,
+std::vector<AsrLabelEntry> RunAsrWithVad(
+   const AsrRunContext& ctx,
    ov::genai::ASRPipeline& pipeline,
    const ov::genai::ASRGenerationConfig& config,
    const std::vector<float>& mono_samples,
@@ -628,8 +628,8 @@ std::vector<WhisperLabelEntry> RunWhisperWithVad(
    std::cout << "VAD found " << vad_segments.size() << " speech segment(s)" << std::endl;
 
    // 2. Transcribe each VAD segment separately.
-   auto streamer = std::make_shared< CancelOnlyWhisperStreamer >(ctx);
-   std::vector<WhisperLabelEntry> entries;
+   auto streamer = std::make_shared< CancelOnlyStreamer >(ctx);
+   std::vector<AsrLabelEntry> entries;
    const size_t total_segments = vad_segments.size();
    for (size_t i = 0; i < total_segments; i++)
    {
@@ -662,30 +662,30 @@ std::vector<WhisperLabelEntry> RunWhisperWithVad(
 
 } // anonymous namespace
 
-bool EffectOVWhisperTranscriptionGenAI::Whisper(std::vector<float>& mono_samples, LabelTrack* lt0, double start_time)
+bool EffectOVSpeechToTextGenAI::Transcribe(std::vector<float>& mono_samples, LabelTrack* lt0, double start_time)
 {
    bool ret = true;
 
    std::string device_name = mSupportedDevices[m_deviceSelectionChoice];
    std::cout << "Creating ov::genai::ASRPipeline with device = " << device_name << std::endl;
 
-   std::string ui_whisper_model_name = mSupportedModels[m_modelSelectionChoice];
+   std::string ui_model_name = mSupportedModels[m_modelSelectionChoice];
    auto model_collection = OVModelManager::instance().GetModelCollection(OVModelManager::SpeechToTextName());
 
    std::shared_ptr< OVModelManager::ModelInfo > retrieved_model_info;
    for (auto model_info : model_collection->models) {
-      if (model_info && model_info->installed && model_info->model_name == ui_whisper_model_name)
+      if (model_info && model_info->installed && model_info->model_name == ui_model_name)
       {
          retrieved_model_info = model_info;
       }
    }
 
    if (!retrieved_model_info) {
-      throw std::runtime_error("Couldn't retrieve installed model info for " + ui_whisper_model_name);
+      throw std::runtime_error("Couldn't retrieve installed model info for " + ui_model_name);
    }
 
-   auto whisper_model_path = retrieved_model_info->installation_path;
-   std::cout << "whisper_model_path = " << whisper_model_path << std::endl;
+   auto model_path = retrieved_model_info->installation_path;
+   std::cout << "model_path = " << model_path << std::endl;
 
    std::shared_ptr< ov::genai::ASRPipeline > pipeline;
 
@@ -701,14 +701,14 @@ bool EffectOVWhisperTranscriptionGenAI::Whisper(std::vector<float>& mono_samples
       std::future_status status;
       float total_time = 0.f;
 
-      auto init_whisper_fut = std::async(std::launch::async, [&whisper_model_path, &device_name, &properties]() {
+      auto init_pipeline_fut = std::async(std::launch::async, [&model_path, &device_name, &properties]() {
          OVLocaleWorkaround wa;
-         return std::make_shared< ov::genai::ASRPipeline >(whisper_model_path, device_name, properties);
+         return std::make_shared< ov::genai::ASRPipeline >(model_path, device_name, properties);
          });
 
       do {
          using namespace std::chrono_literals;
-         status = init_whisper_fut.wait_for(0.5s);
+         status = init_pipeline_fut.wait_for(0.5s);
          {
             std::string message = "Loading AI Model for " + device_name + "...";
             if (total_time > 10)
@@ -722,7 +722,7 @@ bool EffectOVWhisperTranscriptionGenAI::Whisper(std::vector<float>& mono_samples
 
       } while (status != std::future_status::ready);
 
-      pipeline = init_whisper_fut.get();
+      pipeline = init_pipeline_fut.get();
    }
 
    if (!pipeline)
@@ -782,11 +782,11 @@ bool EffectOVWhisperTranscriptionGenAI::Whisper(std::vector<float>& mono_samples
       config.hotwords = mHotwords;
    }
 
-   WhisperRunContext ctx{ mMutex, mIsCancelled, mProgressFrac, mProgMessage };
+   AsrRunContext ctx{ mMutex, mIsCancelled, mProgressFrac, mProgMessage };
    mProgressFrac = 0.0;
    mProgMessage = "Running Speech-to-Text using OpenVINO";
 
-   std::function< std::vector<WhisperLabelEntry>() > run_task;
+   std::function< std::vector<AsrLabelEntry>() > run_task;
    if (mUseVad)
    {
       auto vad_model_path = FindInstalledVadModelPath();
@@ -802,7 +802,7 @@ bool EffectOVWhisperTranscriptionGenAI::Whisper(std::vector<float>& mono_samples
 
       const VadParams vad_params{ mVadMaxEndSilenceMs, mVadMaxSegmentMs, mVadSpeechNoiseThreshold };
       run_task = [&ctx, &pipeline, &config, &mono_samples, vad_model_path, vad_params]() {
-         return RunWhisperWithVad(ctx, *pipeline, config, mono_samples, vad_model_path, vad_params);
+         return RunAsrWithVad(ctx, *pipeline, config, mono_samples, vad_model_path, vad_params);
       };
    }
    else
@@ -810,16 +810,16 @@ bool EffectOVWhisperTranscriptionGenAI::Whisper(std::vector<float>& mono_samples
       config.return_timestamps = true;
 
       run_task = [&ctx, &pipeline, &config, &mono_samples]() {
-         return RunWhisperWholeSelection(ctx, *pipeline, config, mono_samples);
+         return RunAsrWholeSelection(ctx, *pipeline, config, mono_samples);
       };
    }
 
-   auto whisper_parallel_run_future = std::async(std::launch::async, run_task);
+   auto asr_parallel_run_future = std::async(std::launch::async, run_task);
 
    std::future_status status;
    do {
       using namespace std::chrono_literals;
-      status = whisper_parallel_run_future.wait_for(0.5s);
+      status = asr_parallel_run_future.wait_for(0.5s);
       {
          std::lock_guard<std::mutex> guard(mMutex);
          mProgress->SetMessage(TranslatableString{ wxString(mProgMessage), {} });
@@ -831,7 +831,7 @@ bool EffectOVWhisperTranscriptionGenAI::Whisper(std::vector<float>& mono_samples
 
    } while (status != std::future_status::ready);
 
-   auto label_entries = whisper_parallel_run_future.get();
+   auto label_entries = asr_parallel_run_future.get();
 
    // Note: if nothing was transcribed (e.g. silence / no speech detected), there are no labels to add.
    for (auto& entry : label_entries) {
@@ -849,7 +849,7 @@ bool EffectOVWhisperTranscriptionGenAI::Whisper(std::vector<float>& mono_samples
    return ret;
 }
 
-void EffectOVWhisperTranscriptionGenAI::show_or_hide_advanced_options()
+void EffectOVSpeechToTextGenAI::show_or_hide_advanced_options()
 {
    if (advancedSizer)
    {
@@ -858,7 +858,7 @@ void EffectOVWhisperTranscriptionGenAI::show_or_hide_advanced_options()
    }
 }
 
-void EffectOVWhisperTranscriptionGenAI::OnAdvancedCheckboxChanged(wxCommandEvent& evt)
+void EffectOVSpeechToTextGenAI::OnAdvancedCheckboxChanged(wxCommandEvent& evt)
 {
    mbAdvanced = mShowAdvancedOptionsCheckbox->GetValue();
 
@@ -880,7 +880,7 @@ void EffectOVWhisperTranscriptionGenAI::OnAdvancedCheckboxChanged(wxCommandEvent
    }
 }
 
-void EffectOVWhisperTranscriptionGenAI::OnDeviceInfoButtonClicked(wxCommandEvent& evt)
+void EffectOVSpeechToTextGenAI::OnDeviceInfoButtonClicked(wxCommandEvent& evt)
 {
    std::string device_mapping_str = "";
    for (auto e : m_simple_to_full_device_map)
@@ -896,7 +896,7 @@ void EffectOVWhisperTranscriptionGenAI::OnDeviceInfoButtonClicked(wxCommandEvent
       XO("OpenVINO Device Details"));
 }
 
-bool EffectOVWhisperTranscriptionGenAI::TransferDataToWindow(const EffectSettings&)
+bool EffectOVSpeechToTextGenAI::TransferDataToWindow(const EffectSettings&)
 {
    if (!mUIParent || !mUIParent->TransferDataToWindow())
    {
@@ -912,7 +912,7 @@ bool EffectOVWhisperTranscriptionGenAI::TransferDataToWindow(const EffectSetting
    return true;
 }
 
-bool EffectOVWhisperTranscriptionGenAI::TransferDataFromWindow(EffectSettings&)
+bool EffectOVSpeechToTextGenAI::TransferDataFromWindow(EffectSettings&)
 {
    if (!mUIParent || !mUIParent->Validate() || !mUIParent->TransferDataFromWindow())
    {
@@ -926,7 +926,7 @@ bool EffectOVWhisperTranscriptionGenAI::TransferDataFromWindow(EffectSettings&)
    return true;
 }
 
-void EffectOVWhisperTranscriptionGenAI::UpdateVadControlsEnabled()
+void EffectOVSpeechToTextGenAI::UpdateVadControlsEnabled()
 {
    const bool enable = mUseVadCheckbox && mUseVadCheckbox->IsEnabled() && mUseVadCheckbox->GetValue();
    if (mVadMaxEndSilenceCtrl) mVadMaxEndSilenceCtrl->Enable(enable);
@@ -934,12 +934,12 @@ void EffectOVWhisperTranscriptionGenAI::UpdateVadControlsEnabled()
    if (mVadThresholdCtrl) mVadThresholdCtrl->Enable(enable);
 }
 
-void EffectOVWhisperTranscriptionGenAI::OnModelManagerButtonClicked(wxCommandEvent& evt)
+void EffectOVSpeechToTextGenAI::OnModelManagerButtonClicked(wxCommandEvent& evt)
 {
    ShowModelManagerDialog();
 }
 
-std::unique_ptr<EffectEditor> EffectOVWhisperTranscriptionGenAI::PopulateOrExchange(
+std::unique_ptr<EffectEditor> EffectOVSpeechToTextGenAI::PopulateOrExchange(
    ShuttleGui& S, EffectInstance&, EffectSettingsAccess& access,
    const EffectOutputs*)
 {
