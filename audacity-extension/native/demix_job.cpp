@@ -39,7 +39,7 @@ DemixDefinition demixDefinition(std::string_view effect, std::string_view token)
 {
    if (effect == "reverb-removal")
    {
-      if (token == "melband-dereverb")
+      if (token == "reverb_removal_mel_band_roformer_mono_anvuew")
       {
          return {{"No Reverb"}, 0, "Only Reverb"};
       }
@@ -47,7 +47,7 @@ DemixDefinition demixDefinition(std::string_view effect, std::string_view token)
    }
    if (effect == "music-restoration")
    {
-      if (token == "apollo-mp3" || token == "apollo-universal")
+      if (token == "music_restoration_apollo_mp3_jusperlee" || token == "music_restoration_apollo_universal_lew")
       {
          return {{"Restored"}};
       }
@@ -57,39 +57,39 @@ DemixDefinition demixDefinition(std::string_view effect, std::string_view token)
    {
       throw std::invalid_argument("Unsupported demixing effect");
    }
-   if (token == "demucs-v4")
+   if (token == "music_separation_demucs_v4")
    {
       return {{"Drums", "Bass", "Others", "Vocals"}, 3};
    }
-   if (token == "demucs-v4-ft-drums")
+   if (token == "music_separation_demucs_v4_ft_drums")
    {
       return {{"Drums", {}, {}, {}}, 0};
    }
-   if (token == "demucs-v4-ft-bass")
+   if (token == "music_separation_demucs_v4_ft_bass")
    {
       return {{{}, "Bass", {}, {}}, 1};
    }
-   if (token == "demucs-v4-ft-other")
+   if (token == "music_separation_demucs_v4_ft_other")
    {
       return {{{}, {}, "Other Instruments", {}}, 2};
    }
-   if (token == "demucs-v4-ft-vocals")
+   if (token == "music_separation_demucs_v4_ft_vocals")
    {
       return {{{}, {}, {}, "Vocals"}, 3};
    }
-   if (token == "demucs-v4-6s")
+   if (token == "music_separation_demucs_v4_6s")
    {
       return {{"Drums", "Bass", "Others", "Vocals", "Guitar", "Piano"}, 3};
    }
-   if (token == "melband-vocals")
+   if (token == "music_separation_mel_vocals_kimberley_jenson")
    {
       return {{"Vocals"}, 0};
    }
-   if (token == "melband-crowd")
+   if (token == "music_separation_mel_crowd_aufr33_viperx")
    {
       return {{"Crowd"}, 0, "No Crowd", true};
    }
-   if (token == "mdx23c-drums")
+   if (token == "music_separation_msdx23c_drum_sep_jarredou")
    {
       return {{"Kick", "Snare", "Toms", "Hi-hat", "Cymbals"}};
    }
@@ -101,21 +101,21 @@ std::shared_ptr<ov_demix::DemixModel> makeModel(std::string_view effect, const I
 {
    const auto token = model.definition->token;
    const std::string path = toUtf8(model.path);
-   if (token.find("demucs") == 0)
+   if (token.find("_demucs_") != std::string_view::npos)
    {
       return std::make_shared<ov_demix::HTDemucs>(path, device, cache);
    }
-   if (token.find("melband") == 0)
+   if (token.find("_mel_") != std::string_view::npos)
    {
       const auto padding =
          effect == "reverb-removal" ? ov_demix::DemixModel::PadMode::Constant0 : ov_demix::DemixModel::PadMode::Reflect;
       return std::make_shared<ov_demix::MelBandRoformer>(path, device, cache, padding);
    }
-   if (token == "mdx23c-drums")
+   if (token == "music_separation_msdx23c_drum_sep_jarredou")
    {
       return std::make_shared<ov_demix::MDX23C>(path, device, cache);
    }
-   if (token.find("apollo") == 0)
+   if (token.find("_apollo_") != std::string_view::npos)
    {
       return std::make_shared<ov_demix::Apollo>(path, device, cache);
    }

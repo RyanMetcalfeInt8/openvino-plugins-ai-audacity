@@ -56,7 +56,7 @@ function createEffect() {
                 return "The selected OpenVINO device is not available"
             if (!Number.isFinite(values.attenuation) || values.attenuation < 0 || values.attenuation > 100)
                 return "Attenuation must be between 0 and 100 dB"
-            if (values.postFilter && values.model !== "deepfilternet3")
+            if (values.postFilter && values.model !== "noise_suppression_deepfilternet3")
                 return "The post-filter is available only with DeepFilterNet3"
             return ""
         },

@@ -50,7 +50,7 @@ class SuperResolutionJob final : public Job
    void run() override
    {
       const auto modelSelection =
-         mModel.definition->token == "speech" ? ov_audiosr::AudioSRModel::SPEECH : ov_audiosr::AudioSRModel::BASIC;
+         mModel.definition->token == "super_resolution_speech_fp16" ? ov_audiosr::AudioSRModel::SPEECH : ov_audiosr::AudioSRModel::BASIC;
       const auto chunkSize =
          mFiveSecondChunks ? ov_audiosr::AudioSRModelChunkSize::FIVE_SEC : ov_audiosr::AudioSRModelChunkSize::TEN_SEC;
       ov_audiosr::AudioSR audioSr(toUtf8(mModel.path), mEncoderDevice, mEncoderDevice, mDiffusionDevice,

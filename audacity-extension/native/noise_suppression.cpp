@@ -45,7 +45,7 @@ class NoiseSuppressionJob final : public Job
       {
          throw std::invalid_argument("Invalid noise suppression job");
       }
-      const double requiredRate = mModel.definition->token == "denseunet" ? DENSE_UNET_RATE : DEEP_FILTER_RATE;
+      const double requiredRate = mModel.definition->token == "noise_suppression_denseunet" ? DENSE_UNET_RATE : DEEP_FILTER_RATE;
       if (mInput->sampleRate != requiredRate)
       {
          throw std::invalid_argument("Unexpected noise suppression sample rate");
@@ -54,7 +54,7 @@ class NoiseSuppressionJob final : public Job
 
    void run() override
    {
-      if (mModel.definition->token == "denseunet")
+      if (mModel.definition->token == "noise_suppression_denseunet")
       {
          runDenseUnet();
       }
@@ -80,7 +80,7 @@ class NoiseSuppressionJob final : public Job
 
    void runDeepFilter()
    {
-      const auto selection = mModel.definition->token == "deepfilternet3"
+      const auto selection = mModel.definition->token == "noise_suppression_deepfilternet3"
                                 ? ov_deepfilternet::ModelSelection::DEEPFILTERNET3
                                 : ov_deepfilternet::ModelSelection::DEEPFILTERNET2;
       const std::optional<std::string> cache = mCache.empty() ? std::nullopt : std::optional<std::string>(mCache);
@@ -239,7 +239,7 @@ int32_t dispatchNoiseSuppression(std::string_view call, const ext_value *args, u
       {
          return EXT_STATUS_INVALID_ARGUMENT;
       }
-      returnNumber(result, stringArgument(args, count, 0) == "denseunet" ? DENSE_UNET_RATE : DEEP_FILTER_RATE);
+      returnNumber(result, stringArgument(args, count, 0) == "noise_suppression_denseunet" ? DENSE_UNET_RATE : DEEP_FILTER_RATE);
       return EXT_STATUS_OK;
    }
    if (call == "noise.create")
