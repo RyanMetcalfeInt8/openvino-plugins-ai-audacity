@@ -10,5 +10,5 @@
 
 namespace openvino_audacity
 {
-int32_t dispatchWhisper(std::string_view call, const ext_value *args, uint32_t count, ext_value &result);
+int32_t dispatchSpeechToText(std::string_view call, const ext_value *args, uint32_t count, ext_value &result);
 }

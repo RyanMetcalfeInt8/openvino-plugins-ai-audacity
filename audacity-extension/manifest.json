@@ -75,13 +75,13 @@
                 "factory": "createSuperResolution"
             },
             {
-                "id": "whisper-transcription",
-                "title": "OpenVINO Whisper Transcription",
-                "description": "Transcribes selected speech into a label track",
+                "id": "speech-to-text",
+                "title": "OpenVINO Speech-to-Text",
+                "description": "Transcribes or translates selected speech into a label track, optionally using voice activity detection",
                 "vendor": "Intel Corporation",
                 "group": "analyze",
-                "script": "js/whisper.js",
-                "factory": "createWhisper"
+                "script": "js/speech-to-text.js",
+                "factory": "createSpeechToText"
             },
             {
                 "id": "text-to-speech",

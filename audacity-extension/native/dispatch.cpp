@@ -18,7 +18,7 @@
 #include "noise_suppression.h"
 #include "super_resolution.h"
 #include "text_to_speech.h"
-#include "whisper.h"
+#include "speech_to_text.h"
 
 namespace openvino_audacity
 {
@@ -142,7 +142,7 @@ int32_t dispatch(std::string_view call, const ext_value *args, uint32_t count, e
    {
       return status;
    }
-   if (const int32_t status = dispatchWhisper(call, args, count, result); status != EXT_STATUS_UNKNOWN_CALL)
+   if (const int32_t status = dispatchSpeechToText(call, args, count, result); status != EXT_STATUS_UNKNOWN_CALL)
    {
       return status;
    }
