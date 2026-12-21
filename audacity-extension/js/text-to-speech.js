@@ -105,32 +105,67 @@ function createEffect() {
         },
 
         process(values, editSession, task) {
+            let step = "begin"
+            const describe = error => new Error(`Text-to-Speech failed at '${step}': ${error && error.message ? error.message : error} ${error && error.stack ? error.stack : ""}`)
+            try {
+                return runProcess(values, editSession, task, s => { step = s }).catch(error => { throw describe(error) })
+            } catch (error) {
+                throw describe(error)
+            }
+        },
+
+        poll(task) {
+            if (!activeJob)
+                return
+            const progress = library.dispatch("job.progress", [activeJob])
+            if (!task.report(progress, "Generating Text-to-Speech")) {
+                cancelled = true
+                library.dispatch("job.cancel", [activeJob])
+            }
+        },
+
+        destroy() {
+            if (activeJob)
+                library.dispatch("job.cancel", [activeJob])
+        }
+    }
+
+    function runProcess(values, editSession, task, mark) {
+            mark("beginEdit")
             const edit = common.project.beginEdit("Generate OpenVINO Text-to-Speech", editSession)
+            mark("selection")
             const selection = edit.selection
+            mark("blocks")
             const blocks = values.textSource === "labels"
                 ? selectedLabelBlocks(selection)
                 : [{ start: selection.start, end: selection.end, text: values.text }]
             if (!blocks.length)
                 throw new Error("No selected labels contain text")
             const baseStart = blocks[0].start
+            mark("tracks")
             const tracks = selection.audioTracks
             const channelCount = tracks.length ? tracks[0].channelCount : 1
-            const arguments = [
+            mark("arguments")
+            const callArguments = [
                 common.modelFolder(), values.model, values.device,
                 common.cacheFolder(), common.cacheEnabled(), values.voice, values.language, channelCount
             ]
             for (const block of blocks)
-                arguments.push(block.start - baseStart, block.text)
+                callArguments.push(block.start - baseStart, block.text)
 
-            activeJob = library.dispatch("tts.create", arguments)
+            mark("tts.create")
+            activeJob = library.dispatch("tts.create", callArguments)
             cancelled = false
+            mark("job.run")
             return library.dispatchWorker("job.run", [activeJob]).then(
                 () => {
                     try {
+                        mark("output")
                         if (cancelled || library.dispatch("job.outputCount", [activeJob]) !== 1)
                             return false
                         const output = library.dispatch("job.output", [activeJob, 0])
                         try {
+                            mark("writeAudio")
                             common.writeAudio(library, edit, output, {
                                 name: "Text-to-Speech",
                                 start: baseStart
@@ -150,22 +185,6 @@ function createEffect() {
                     activeJob = null
                     throw error
                 })
-        },
-
-        poll(task) {
-            if (!activeJob)
-                return
-            const progress = library.dispatch("job.progress", [activeJob])
-            if (!task.report(progress, "Generating Text-to-Speech")) {
-                cancelled = true
-                library.dispatch("job.cancel", [activeJob])
-            }
-        },
-
-        destroy() {
-            if (activeJob)
-                library.dispatch("job.cancel", [activeJob])
-        }
     }
 }
 
