@@ -18,6 +18,7 @@ add_library(openvino MODULE
     native/model_catalog.cpp
     native/model_catalog.h
     native/native_object.h
+    native/path_utils.h
     native/noise_suppression.cpp
     native/noise_suppression.h
     native/super_resolution.cpp

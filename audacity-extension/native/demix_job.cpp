@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "demix_job.h"
+#include "path_utils.h"
 
 #include <cmath>
 #include <memory>
@@ -99,7 +100,7 @@ std::shared_ptr<ov_demix::DemixModel> makeModel(std::string_view effect, const I
                                                 const std::string &device, const std::string &cache)
 {
    const auto token = model.definition->token;
-   const std::string path = model.path.u8string();
+   const std::string path = toUtf8(model.path);
    if (token.find("demucs") == 0)
    {
       return std::make_shared<ov_demix::HTDemucs>(path, device, cache);

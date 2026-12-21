@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "text_to_speech.h"
+#include "path_utils.h"
 
 #include <algorithm>
 #include <cmath>
@@ -45,7 +46,7 @@ std::vector<std::string> voices(const InstalledModel &model)
    {
       if (entry.is_regular_file() && entry.path().extension() == ".bin")
       {
-         result.push_back(entry.path().stem().u8string());
+         result.push_back(toUtf8(entry.path().stem()));
       }
    }
    std::sort(result.begin(), result.end());

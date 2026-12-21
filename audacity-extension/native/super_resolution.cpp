@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "super_resolution.h"
+#include "path_utils.h"
 
 #include <algorithm>
 #include <cmath>
@@ -52,7 +53,7 @@ class SuperResolutionJob final : public Job
          mModel.definition->token == "speech" ? ov_audiosr::AudioSRModel::SPEECH : ov_audiosr::AudioSRModel::BASIC;
       const auto chunkSize =
          mFiveSecondChunks ? ov_audiosr::AudioSRModelChunkSize::FIVE_SEC : ov_audiosr::AudioSRModelChunkSize::TEN_SEC;
-      ov_audiosr::AudioSR audioSr(mModel.path.u8string(), mEncoderDevice, mEncoderDevice, mDiffusionDevice,
+      ov_audiosr::AudioSR audioSr(toUtf8(mModel.path), mEncoderDevice, mEncoderDevice, mDiffusionDevice,
                                   mDecoderDevice, modelSelection, chunkSize, mCache);
       if (cancelled())
       {

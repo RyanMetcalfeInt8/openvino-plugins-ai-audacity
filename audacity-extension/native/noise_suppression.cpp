@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "noise_suppression.h"
+#include "path_utils.h"
 
 #include <algorithm>
 #include <cmath>
@@ -83,7 +84,7 @@ class NoiseSuppressionJob final : public Job
                                 ? ov_deepfilternet::ModelSelection::DEEPFILTERNET3
                                 : ov_deepfilternet::ModelSelection::DEEPFILTERNET2;
       const std::optional<std::string> cache = mCache.empty() ? std::nullopt : std::optional<std::string>(mCache);
-      ov_deepfilternet::DeepFilter filter(mModel.path.u8string(), mDevice, selection, cache);
+      ov_deepfilternet::DeepFilter filter(toUtf8(mModel.path), mDevice, selection, cache);
       auto output = std::make_shared<AudioData>(mInput->channelCount, mInput->sampleRate);
 
       for (size_t channel = 0; channel < mInput->channelCount; ++channel)
@@ -121,7 +122,7 @@ class NoiseSuppressionJob final : public Job
          core.set_property(ov::cache_dir(mCache));
       }
       const auto modelPath = mModel.path / "noise-suppression-denseunet-ll-0001.xml";
-      auto compiled = core.compile_model(core.read_model(modelPath.u8string()), mDevice);
+      auto compiled = core.compile_model(core.read_model(toUtf8(modelPath)), mDevice);
       auto output = std::make_shared<AudioData>(mInput->channelCount, mInput->sampleRate);
 
       for (size_t channel = 0; channel < mInput->channelCount; ++channel)
