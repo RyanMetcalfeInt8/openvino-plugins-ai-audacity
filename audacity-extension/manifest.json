@@ -4,7 +4,16 @@
     "title": "OpenVINO AI Effects",
     "description": "AI audio effects powered by Intel OpenVINO",
     "version": "4.2.0",
-    "actions": [],
+    "permissions": ["MuseApi.Native", "Audacity.Preferences"],
+    "actions": [
+        {
+            "code": "model-manager",
+            "type": "form",
+            "title": "OpenVINO Model Manager...",
+            "path": "qml/ModelManager.qml",
+            "ui_context": "Any"
+        }
+    ],
     "contributes": {
         "audacity.preferences": [
             {
@@ -36,6 +45,7 @@
                 "vendor": "Intel Corporation",
                 "group": "effect",
                 "script": "js/noise-suppression.js",
+                "viewer": "qml/NoiseSuppressionViewer.qml",
                 "factory": "createNoiseSuppression"
             },
             {
@@ -45,6 +55,7 @@
                 "vendor": "Intel Corporation",
                 "group": "effect",
                 "script": "js/music-separation.js",
+                "viewer": "qml/DemixViewer.qml",
                 "factory": "createMusicSeparation"
             },
             {
@@ -54,6 +65,7 @@
                 "vendor": "Intel Corporation",
                 "group": "effect",
                 "script": "js/music-restoration.js",
+                "viewer": "qml/DemixViewer.qml",
                 "factory": "createMusicRestoration"
             },
             {
@@ -63,6 +75,7 @@
                 "vendor": "Intel Corporation",
                 "group": "effect",
                 "script": "js/reverb-removal.js",
+                "viewer": "qml/DemixViewer.qml",
                 "factory": "createReverbRemoval"
             },
             {
@@ -72,6 +85,7 @@
                 "vendor": "Intel Corporation",
                 "group": "effect",
                 "script": "js/super-resolution.js",
+                "viewer": "qml/SuperResolutionViewer.qml",
                 "factory": "createSuperResolution"
             },
             {
@@ -81,6 +95,7 @@
                 "vendor": "Intel Corporation",
                 "group": "analyze",
                 "script": "js/speech-to-text.js",
+                "viewer": "qml/SpeechToTextViewer.qml",
                 "factory": "createSpeechToText"
             },
             {
@@ -90,6 +105,7 @@
                 "vendor": "Intel Corporation",
                 "group": "generate",
                 "script": "js/text-to-speech.js",
+                "viewer": "qml/TextToSpeechViewer.qml",
                 "factory": "createTextToSpeech"
             }
         ]

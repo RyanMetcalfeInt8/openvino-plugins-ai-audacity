@@ -6,8 +6,8 @@ function createEffect() {
         title: "Music Separation",
         progress: "Separating Music",
         modes: [
-            { token: "all", name: "All stems" },
-            { token: "instrumental", name: "Target and instrumental" }
+            { token: "all", name: "Stems of the model" },
+            { token: "instrumental", name: "One stem and the remainder" }
         ],
         validate(values) {
             if (values.model === "music_separation_mel_crowd_aufr33_viperx" && values.mode !== "instrumental")

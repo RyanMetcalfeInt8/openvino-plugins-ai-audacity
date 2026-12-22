@@ -17,6 +17,16 @@ add_library(openvino MODULE
     native/job.h
     native/model_catalog.cpp
     native/model_catalog.h
+    native/model_cards.cpp
+    native/model_cards.h
+    native/model_manager.cpp
+    native/model_manager.h
+    native/model_downloader.cpp
+    native/model_downloader.h
+    native/http_client.cpp
+    native/http_client.h
+    native/sha256.cpp
+    native/sha256.h
     native/native_object.h
     native/path_utils.h
     native/noise_suppression.cpp
@@ -54,6 +64,13 @@ add_library(openvino MODULE
     ../mod-openvino/audio_sr/ddpm_latent_diffusion.h
     ../mod-openvino/audio_sr/distributions.h
 )
+
+# HTTP backend. WinHTTP on Windows; a libcurl backend (http_curl.cpp) can be added for Linux and macOS behind
+# the same HttpClient interface (see native/http_client.h and http_client.cpp).
+if(WIN32)
+    target_sources(openvino PRIVATE native/http_winhttp.cpp)
+    target_link_libraries(openvino PRIVATE winhttp)
+endif()
 
 target_compile_features(openvino PRIVATE cxx_std_17)
 target_compile_options(openvino PRIVATE ${TORCH_CXX_FLAGS})
@@ -113,6 +130,7 @@ endif()
 
 install(FILES manifest.json DESTINATION .)
 install(DIRECTORY js DESTINATION .)
+install(DIRECTORY qml DESTINATION .)
 install(TARGETS openvino
     RUNTIME_DEPENDENCIES
         PRE_EXCLUDE_REGEXES "api-ms-" "ext-ms-" "libomp" "libtbb"

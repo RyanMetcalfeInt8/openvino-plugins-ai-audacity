@@ -226,8 +226,76 @@ std::shared_ptr<AudioData> audioDataArgument(const ext_value *args, uint32_t cou
 }
 } // namespace
 
+namespace
+{
+std::string join(const std::vector<std::string> &names)
+{
+   std::string text;
+   for (const auto &name : names)
+   {
+      text += (text.empty() ? "" : ", ") + name;
+   }
+   return text;
+}
+
+// The separation modes a model supports, with labels that say what comes out, like "(2 Stem) Vocals, Instrumental".
+// `mode` is the token of the "mode" parameter ("all" or "instrumental"). The model is given by its display name.
+std::string demixModesJson(std::string_view modelName)
+{
+   for (const ModelDefinition *model : allKnownModels())
+   {
+      if (model->name != modelName || (model->effect != "music-separation" && model->effect != "reverb-removal"))
+      {
+         continue;
+      }
+      DemixDefinition definition;
+      try
+      {
+         definition = demixDefinition(model->effect, model->token);
+      }
+      catch (const std::exception &)
+      {
+         continue;
+      }
+      std::vector<std::string> stems;
+      for (const auto &stem : definition.stems)
+      {
+         if (!stem.empty())
+         {
+            stems.push_back(stem);
+         }
+      }
+      std::string json = "[";
+      auto add = [&](const char *mode, const std::vector<std::string> &names) {
+         json += std::string(json.size() > 1 ? "," : "") + "{\"mode\":\"" + mode + "\",\"label\":\"(" +
+                 std::to_string(names.size()) + " Stem) " + join(names) + "\"}";
+      };
+      if (!definition.onlyInstrumental)
+      {
+         add("all", stems);
+      }
+      if (definition.instrumentalStem >= 0)
+      {
+         add("instrumental", {definition.stems.at(static_cast<size_t>(definition.instrumentalStem)),
+                              definition.instrumentalName});
+      }
+      return json + "]";
+   }
+   return "[]";
+}
+} // namespace
+
 int32_t dispatchDemixJob(std::string_view call, const ext_value *args, uint32_t count, ext_value &result)
 {
+   if (call == "demix.modes")
+   {
+      if (count != 1)
+      {
+         return EXT_STATUS_INVALID_ARGUMENT;
+      }
+      returnString(result, demixModesJson(stringArgument(args, count, 0)));
+      return EXT_STATUS_OK;
+   }
    if (call == "demix.create")
    {
       if (count != 9)

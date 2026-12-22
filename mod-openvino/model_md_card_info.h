@@ -154,6 +154,47 @@ const char* reverb_removal_mel_band_dereverb_mono_anvuew = R"md(
 <p>License: <a href="https://huggingface.co/datasets/choosealicense/licenses/blob/main/markdown/gpl-3.0.md">GPL-3.0</a></p>
 )md";
 
+const char* speech_to_text_whisper = R"md(
+<h2>Quantization Guide</h2>
+<p>The Whisper models available to use with this project come in three <em>quantization</em> variants: <em>FP16</em>, <em>INT8</em>, &amp; <em>INT4</em>.</p>
+<p><strong>FP16</strong>: Floating-Point 16 (i.e. half precision, 16-bit). Highest memory footprint &amp; utilization, but gives highest accuracy (transcription quality) in most cases. Lowest performance (on most systems).  </p>
+<p><strong>INT8</strong>: Integer-8 (8-bit) quantized. Roughly 1/2 of the memory footprint / utilization as compared with FP16. Improved performance on most systems, as compared with <em>FP16</em>. Minimal loss in accuracy (transcription quality) as compared with <em>FP16</em>.  </p>
+<p><strong>INT4</strong>: Integer-4 (4-bit) quantized. Roughly 1/4 of the memory footprint / utilization as compared with FP16. Improved performance on most systems, as compared with <em>INT8</em> &amp; <em>FP16</em>. Minimal loss in accuracy (transcription quality) as compared with <em>INT8</em> &amp; <em>FP16</em>.  </p>
+<h2>Model Variant Guide</h2>
+<p><strong>Note</strong>: The following guide has used / copied / modified some of the information found here: <a href="https://whisper-api.com/blog/models/">https://whisper-api.com/blog/models/</a></p>
+<p>There are many variants of whisper models, each one representing a tradeoff between accuracy, speed, and resource requirements.</p>
+<h3>Base:</h3>
+<p>A 74M parameter multilingual model.<br />
+<strong>Multi-Language Support</strong>: Yes<br />
+<strong>Best for</strong>: General purpose transcription with reasonable accuracy when resources are limited. This is a great balance between speed and accuracy.  </p>
+<h3>Small:</h3>
+<p>A 244M parameter multilingual model.<br />
+<strong>Multi-Language Support</strong>: Yes<br />
+<strong>Best for</strong>: Daily transcription needs with good accuracy and reasonable speed. More accurate than base model but requires more resources.  </p>
+<h3>Medium:</h3>
+<p>A 769M parameter multilingual model.<br />
+<strong>Multi-Language Support</strong>: Yes<br />
+<strong>Best for</strong>: High-quality transcriptions where accuracy is important and you have decent computing resources.  </p>
+<h3>Large:</h3>
+<p>There are (currently) three variants of Whisper-large:<br />
+<strong>large-v1</strong>: Original large model (1.5B parameters)<br />
+<strong>large-v2</strong>: Improved large model<br />
+<strong>large-v3</strong>: Latest larger model with the best accuracy  (recommended). </p>
+<p><strong>Multi-Language Support</strong>: Yes<br />
+<strong>Best for</strong>: Professional transcription where maximum accuracy is essential, especially for <em>multi-language</em> transcriptions. </p>
+<h3>Distil-Large-V3:</h3>
+<p>A <em>distilled</em> (756M parameter) version of the <strong>large-v3</strong> model, which can produce <em>large-v3</em>-like quality but at a dramatically reduced memory &amp; processing cost. <strong>But</strong>.. it can only transcribe <em>english</em> recordings.  </p>
+<p><strong>Multi-Language Support</strong>: No (English-only transcription)<br />
+<strong>Best for</strong>: Professional <em>english</em> transcription where maximum accuracy is essential.  </p>
+<h2>How to use</h2>
+<p>There is some documentation <a href="https://github.com/intel/openvino-plugins-ai-audacity/tree/main/doc/feature_doc/speech_to_text">here</a> about how to use these plugins.</p>
+<h2>OpenVINO Speech-to-Text collection</h2>
+<p>For use with <a href="https://github.com/intel/openvino-plugins-ai-audacity">OpenVINO AI Plugins for Audacity</a>, all of these models are downloaded from the OpenVINO's <a href="https://huggingface.co/collections/OpenVINO/speech-to-text-672321d5c070537a178a8aeb">Speech-to-Text</a> collection on HuggingFace.</p>
+<h2>License:</h2>
+<p>For <em>Distil</em> variants: <a href="https://github.com/huggingface/distil-whisper/blob/main/LICENSE">MIT</a>  </p>
+<p>For <em>Base</em>, <em>Small</em>, <em>Medium</em>, and <em>Large</em> variants: <a href="https://choosealicense.com/licenses/apache-2.0/">Apache-2.0</a>  </p>
+)md";
+
 const char* super_resolution_basic_general = R"md(
 <h1>Basic (General) (FP16)</h1>
 <p>This super resolution model is intended to be used for enhancing all types of audio, including music and environmental sounds.</p>
@@ -189,44 +230,12 @@ const char* text_to_speech_kokoro_82m = R"md(
 <p><a href="https://choosealicense.com/licenses/apache-2.0/">Apache-2.0</a></p>
 )md";
 
-const char* whisper_transcription_info = R"md(
-<h2>Quantization Guide</h2>
-<p>The Whisper models available to use with this project come in three <em>quantization</em> variants: <em>FP16</em>, <em>INT8</em>, &amp; <em>INT4</em>.</p>
-<p><strong>FP16</strong>: Floating-Point 16 (i.e. half precision, 16-bit). Highest memory footprint &amp; utilization, but gives highest accuracy (transcription quality) in most cases. Lowest performance (on most systems).  </p>
-<p><strong>INT8</strong>: Integer-8 (8-bit) quantized. Roughly 1/2 of the memory footprint / utilization as compared with FP16. Improved performance on most systems, as compared with <em>FP16</em>. Minimal loss in accuracy (transcription quality) as compared with <em>FP16</em>.  </p>
-<p><strong>INT4</strong>: Integer-4 (4-bit) quantized. Roughly 1/4 of the memory footprint / utilization as compared with FP16. Improved performance on most systems, as compared with <em>INT8</em> &amp; <em>FP16</em>. Minimal loss in accuracy (transcription quality) as compared with <em>INT8</em> &amp; <em>FP16</em>.  </p>
-<h2>Model Variant Guide</h2>
-<p><strong>Note</strong>: The following guide has used / copied / modified some of the information found here: <a href="https://whisper-api.com/blog/models/">https://whisper-api.com/blog/models/</a></p>
-<p>There are many variants of whisper models, each one representing a tradeoff between accuracy, speed, and resource requirements.</p>
-<h3>Base:</h3>
-<p>A 74M parameter multilingual model.<br />
-<strong>Multi-Language Support</strong>: Yes<br />
-<strong>Best for</strong>: General purpose transcription with reasonable accuracy when resources are limited. This is a great balance between speed and accuracy.  </p>
-<h3>Small:</h3>
-<p>A 244M parameter multilingual model.<br />
-<strong>Multi-Language Support</strong>: Yes<br />
-<strong>Best for</strong>: Daily transcription needs with good accuracy and reasonable speed. More accurate than base model but requires more resources.  </p>
-<h3>Medium:</h3>
-<p>A 769M parameter multilingual model.<br />
-<strong>Multi-Language Support</strong>: Yes<br />
-<strong>Best for</strong>: High-quality transcriptions where accuracy is important and you have decent computing resources.  </p>
-<h3>Large:</h3>
-<p>There are (currently) three variants of Whisper-large:<br />
-<strong>large-v1</strong>: Original large model (1.5B parameters)<br />
-<strong>large-v2</strong>: Improved large model<br />
-<strong>large-v3</strong>: Latest larger model with the best accuracy  (recommended). </p>
-<p><strong>Multi-Language Support</strong>: Yes<br />
-<strong>Best for</strong>: Professional transcription where maximum accuracy is essential, especially for <em>multi-language</em> transcriptions. </p>
-<h3>Distil-Large-V3:</h3>
-<p>A <em>distilled</em> (756M parameter) version of the <strong>large-v3</strong> model, which can produce <em>large-v3</em>-like quality but at a dramatically reduced memory &amp; processing cost. <strong>But</strong>.. it can only transcribe <em>english</em> recordings.  </p>
-<p><strong>Multi-Language Support</strong>: No (English-only transcription)<br />
-<strong>Best for</strong>: Professional <em>english</em> transcription where maximum accuracy is essential.  </p>
-<h2>How to use</h2>
-<p>There is some documentation <a href="https://github.com/intel/openvino-plugins-ai-audacity/tree/main/doc/feature_doc/whisper_transcription">here</a> about how to use these plugins.</p>
-<h2>OpenVINO Speech-to-Text collection</h2>
-<p>For use with <a href="https://github.com/intel/openvino-plugins-ai-audacity">OpenVINO AI Plugins for Audacity</a>, all of these models are downloaded from the OpenVINO's <a href="https://huggingface.co/collections/OpenVINO/speech-to-text-672321d5c070537a178a8aeb">Speech-to-Text</a> collection on HuggingFace.</p>
-<h2>License:</h2>
-<p>For <em>Distil</em> variants: <a href="https://github.com/huggingface/distil-whisper/blob/main/LICENSE">MIT</a>  </p>
-<p>For <em>Base</em>, <em>Small</em>, <em>Medium</em>, and <em>Large</em> variants: <a href="https://choosealicense.com/licenses/apache-2.0/">Apache-2.0</a>  </p>
+const char* voice_activity_detection_fsmn_vad = R"md(
+<h1>FSMN-VAD</h1>
+<p>A voice activity detection (VAD) model, based on the official <a href="https://huggingface.co/funasr/fsmn-vad">funasr/fsmn-vad</a> checkpoint.</p>
+<p>This is a <em>supporting</em> model. It isn't an effect on its own. Instead, effects that can benefit from knowing where speech is (such as <strong>Speech-to-Text</strong>) use it to find the start / end of each speech segment, so that silence and non-speech audio can be skipped.</p>
+<p>Unfortunately, a pre-converted OpenVINO version of this model is not yet available for download.</p>
+<p>If you want to try converting it yourself, use the <code>genai-cli</code> export tool from <a href="https://github.com/openvinotoolkit/openvino.genai">OpenVINO GenAI</a> to export the <code>funasr/fsmn-vad</code> checkpoint. The exported folder (named <code>fsmn-vad-ov</code>) must contain <code>config.json</code>, <code>openvino_model.xml</code>, <code>openvino_model.bin</code> and <code>am.mvn</code>.</p>
+<p>Place this folder in <code>openvino-models/voice_activity_detection/</code>, and restart Audacity. After this, the model should show up as 'Installed', and effects that support VAD will allow it to be enabled.</p>
 )md";
 

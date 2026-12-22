@@ -5,6 +5,9 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdlib>
+#include <string>
+#include <string_view>
 #include <stdexcept>
 #include <system_error>
 
@@ -99,8 +102,17 @@ std::filesystem::path pathFor(std::string_view root, std::string_view relative)
    return std::filesystem::u8path(std::string(root)) / std::filesystem::u8path(std::string(relative));
 }
 
+// Development aid: with OPENVINO_AI_SKIP_MODEL_SIZE_CHECK set (to anything but "" or "0"), a model file only has to
+// exist to count as installed, so a re-exported model whose size differs from the manifest can be tried out.
+bool sizeCheckDisabled()
+{
+   const char *value = std::getenv("OPENVINO_AI_SKIP_MODEL_SIZE_CHECK");
+   return value && *value && std::string_view(value) != "0";
+}
+
 void collectMissing(const manifest::ModelInfo &info, std::string_view root, std::vector<std::string> &missing)
 {
+   const bool skipSize = sizeCheckDisabled();
    const auto base = pathFor(root, info.relative_path);
    for (std::size_t index = 0; index < info.file_count; ++index)
    {
@@ -108,7 +120,7 @@ void collectMissing(const manifest::ModelInfo &info, std::string_view root, std:
       const auto path = base / std::filesystem::u8path(file.name);
       std::error_code error;
       bool present = std::filesystem::is_regular_file(path, error) && !error;
-      if (present && file.expected_size != 0)
+      if (present && file.expected_size != 0 && !skipSize)
       {
          present = std::filesystem::file_size(path, error) == file.expected_size && !error;
       }
@@ -119,6 +131,28 @@ void collectMissing(const manifest::ModelInfo &info, std::string_view root, std:
    }
 }
 } // namespace
+
+std::vector<const ModelDefinition *> allKnownModels()
+{
+   std::vector<const ModelDefinition *> result;
+   for (const auto &definition : definitions())
+   {
+      result.push_back(&definition);
+   }
+   return result;
+}
+
+const ModelDefinition *findModel(std::string_view token)
+{
+   for (const auto &definition : definitions())
+   {
+      if (definition.token == token)
+      {
+         return &definition;
+      }
+   }
+   return nullptr;
+}
 
 std::vector<const ModelDefinition *> knownModels(std::string_view effect)
 {
@@ -133,6 +167,24 @@ std::vector<const ModelDefinition *> knownModels(std::string_view effect)
    return result;
 }
 
+std::vector<const manifest::ModelInfo *> modelParts(const ModelDefinition &definition)
+{
+   std::vector<const manifest::ModelInfo *> parts;
+   if (!definition.info)
+   {
+      return parts;
+   }
+   for (std::size_t index = 0; index < definition.info->dependency_count; ++index)
+   {
+      if (const auto *dependency = findById(definition.info->dependencies[index]))
+      {
+         parts.push_back(dependency);
+      }
+   }
+   parts.push_back(definition.info);
+   return parts;
+}
+
 std::vector<std::string> missingFiles(const ModelDefinition &definition, std::string_view root)
 {
    std::vector<std::string> missing;
@@ -142,16 +194,15 @@ std::vector<std::string> missingFiles(const ModelDefinition &definition, std::st
    }
    for (std::size_t index = 0; index < definition.info->dependency_count; ++index)
    {
-      if (const auto *dependency = findById(definition.info->dependencies[index]))
-      {
-         collectMissing(*dependency, root, missing);
-      }
-      else
+      if (!findById(definition.info->dependencies[index]))
       {
          missing.push_back(std::string("<unknown dependency ") + definition.info->dependencies[index] + ">");
       }
    }
-   collectMissing(*definition.info, root, missing);
+   for (const auto *part : modelParts(definition))
+   {
+      collectMissing(*part, root, missing);
+   }
    return missing;
 }
 

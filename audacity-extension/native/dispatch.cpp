@@ -19,6 +19,7 @@
 #include "super_resolution.h"
 #include "text_to_speech.h"
 #include "speech_to_text.h"
+#include "model_manager.h"
 
 namespace openvino_audacity
 {
@@ -143,6 +144,10 @@ int32_t dispatch(std::string_view call, const ext_value *args, uint32_t count, e
       return status;
    }
    if (const int32_t status = dispatchSpeechToText(call, args, count, result); status != EXT_STATUS_UNKNOWN_CALL)
+   {
+      return status;
+   }
+   if (const int32_t status = dispatchModelManager(call, args, count, result); status != EXT_STATUS_UNKNOWN_CALL)
    {
       return status;
    }

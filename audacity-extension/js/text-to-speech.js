@@ -46,6 +46,16 @@ function selectedLabelBlocks(selection) {
     return result
 }
 
+// Like the AU3 plugin: "Selected labels" is only offered while a label track is selected.
+function hasSelectedLabelTracks() {
+    try {
+        const selection = common.project.selection
+        return !!selection && selection.labelTracks.length > 0
+    } catch (error) {
+        return false
+    }
+}
+
 function createEffect() {
     const library = common.openLibrary()
     const modelChoices = common.models(library, "text-to-speech")
@@ -75,14 +85,20 @@ function createEffect() {
     return {
         parameters() {
             const preferredVoice = allVoices.some(voice => voice.token === "af_heart") ? "af_heart" : allVoices[0].token
+            // Decided when the dialog opens, from the current selection. Labels selected: offer them, and
+            // make them the default (as AU3 did).
+            const labelsAvailable = hasSelectedLabelTracks()
+            const textSources = [{ token: "manual", name: "Manual text" }]
+            if (labelsAvailable)
+                textSources.push({ token: "labels", name: "Selected labels" })
             return [
                 { id: "model", name: "Model", type: "enum", defaultValue: modelChoices[0].token, choices: modelChoices },
                 { id: "device", name: "Device", type: "enum", defaultValue: deviceChoices[0].token, choices: deviceChoices },
                 { id: "voice", name: "Voice", type: "enum", defaultValue: preferredVoice, choices: allVoices },
                 { id: "language", name: "Language", type: "enum", defaultValue: "en-us", choices: languageChoices },
                 {
-                    id: "textSource", name: "Text Source", type: "enum", defaultValue: "manual",
-                    choices: [{ token: "manual", name: "Manual text" }, { token: "labels", name: "Selected labels" }]
+                    id: "textSource", name: "Text Source", type: "enum", restore: false,
+                    defaultValue: labelsAvailable ? "labels" : "manual", choices: textSources
                 },
                 { id: "text", name: "Text", type: "string", defaultValue: "" }
             ]

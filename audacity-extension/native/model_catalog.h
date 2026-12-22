@@ -30,9 +30,19 @@ struct InstalledModel
    std::filesystem::path path;
 };
 
+// Every user-selectable model of every effect.
+std::vector<const ModelDefinition *> allKnownModels();
+
+// The model with the given manifest id, or nullptr.
+const ModelDefinition *findModel(std::string_view token);
+
 // Every user-selectable model of an effect, installed or not. (Dependency-only entries, such as the
 // files shared by all Super Resolution models, are not listed.)
 std::vector<const ModelDefinition *> knownModels(std::string_view effect);
+
+// The manifest entries that make up a model, in install order: its dependencies first, then the model itself.
+// Each entry has its own folder (relative_path), URL, and file list.
+std::vector<const model_download_manifest::ModelInfo *> modelParts(const ModelDefinition &definition);
 
 // The files of a model (including those of its dependencies) that are missing or have the wrong size
 // under the given model root. Empty means the model is completely installed.
