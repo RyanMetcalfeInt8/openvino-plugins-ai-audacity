@@ -224,43 +224,19 @@ class NoiseSuppressionJob final : public Job
    bool mPostFilter = false;
 };
 
-std::shared_ptr<AudioData> audioDataArgument(const ext_value *args, uint32_t count, uint32_t index)
-{
-   return nativeObject<NativeAudio>(argument(args, count, index, EXT_VALUE_OBJECT).as_object, NativeObject::Kind::Audio)
-      .data();
-}
 } // namespace
 
-int32_t dispatchNoiseSuppression(std::string_view call, const ext_value *args, uint32_t count, ext_value &result)
+double noiseSuppressionSampleRate(std::string_view model)
 {
-   if (call == "noise.sampleRate")
-   {
-      if (count != 1)
-      {
-         return EXT_STATUS_INVALID_ARGUMENT;
-      }
-      returnNumber(result, stringArgument(args, count, 0) == "noise_suppression_denseunet" ? DENSE_UNET_RATE : DEEP_FILTER_RATE);
-      return EXT_STATUS_OK;
-   }
-   if (call == "noise.create")
-   {
-      if (count != 8)
-      {
-         return EXT_STATUS_INVALID_ARGUMENT;
-      }
-      const std::string root(stringArgument(args, count, 1));
-      const std::string token(stringArgument(args, count, 2));
-      const std::string device(stringArgument(args, count, 3));
-      const std::string cacheFolder(stringArgument(args, count, 4));
-      const bool cacheEnabled = boolArgument(args, count, 5);
-      const double attenuation = numberArgument(args, count, 6);
-      const bool postFilter = boolArgument(args, count, 7);
-      const std::string cache = cacheEnabled && device != "CPU" ? cacheFolder : std::string{};
-      returnObject(result, new NoiseSuppressionJob(audioDataArgument(args, count, 0),
-                                                   installedModel("noise-suppression", root, token), device, cache,
-                                                   attenuation, postFilter));
-      return EXT_STATUS_OK;
-   }
-   return EXT_STATUS_UNKNOWN_CALL;
+   return model == "noise_suppression_denseunet" ? DENSE_UNET_RATE : DEEP_FILTER_RATE;
+}
+
+Job *createNoiseSuppressionJob(std::shared_ptr<AudioData> input, const std::string &root, const std::string &model,
+                               const std::string &device, const std::string &cacheFolder, bool cacheEnabled,
+                               double attenuation, bool postFilter)
+{
+   const std::string cache = cacheEnabled && device != "CPU" ? cacheFolder : std::string{};
+   return new NoiseSuppressionJob(std::move(input), installedModel("noise-suppression", root, model), device, cache,
+                                  attenuation, postFilter);
 }
 } // namespace openvino_audacity

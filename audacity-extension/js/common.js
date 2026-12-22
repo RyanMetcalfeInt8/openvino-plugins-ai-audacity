@@ -101,6 +101,116 @@ function destroy(library, object) {
         library.dispatch("object.destroy", [object])
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// The effects' settings are defined once, in the native library (see native/effects.h). Here they are turned into
+// the parameters of a dialog and handed back by name when an effect is started. Nothing in the JavaScript knows the
+// names, defaults, ranges or the order of a native call's arguments.
+
+// The native description of an effect: its settings with types, defaults, ranges and choices.
+function effectDefinition(library, id) {
+    const description = JSON.parse(library.dispatch("effects.describe", [modelFolder()]))
+    const definition = description.effects.find(effect => effect.id === id)
+    if (!definition)
+        throw new Error(`The native library has no effect '${id}'`)
+    return definition
+}
+
+// The dialog's parameters. The models and devices that are available, and the voices, depend on the machine, so they
+// are asked from the library. `options.adjust[settingId](parameter, setting)` may change a parameter (and returns it,
+// or a replacement); `options.voice` must supply { defaultValue, choices } for a "voice" setting.
+function parameters(library, definition, options) {
+    options = options || {}
+    const adjust = options.adjust || {}
+    const modelChoices = models(library, definition.id)
+    const deviceChoices = devices(library)
+    if (!modelChoices.length)
+        throw new Error(`No ${definition.title} models are installed`)
+    if (!deviceChoices.length)
+        throw new Error("No OpenVINO inference devices are available")
+
+    const result = []
+    for (const setting of definition.settings) {
+        if (!setting.ui)
+            continue
+        const parameter = { id: setting.id, name: setting.name }
+        if (setting.unit)
+            parameter.unit = setting.unit
+        switch (setting.type) {
+        case "model":
+            Object.assign(parameter, { type: "enum", defaultValue: modelChoices[0].token, choices: modelChoices })
+            break
+        case "device":
+            Object.assign(parameter, { type: "enum", defaultValue: deviceChoices[0].token, choices: deviceChoices })
+            break
+        case "voice":
+            Object.assign(parameter, { type: "enum" }, options.voice)
+            break
+        case "choice":
+            Object.assign(parameter, { type: "enum", defaultValue: setting.default, choices: setting.choices })
+            break
+        case "bool":
+            Object.assign(parameter, { type: "bool", defaultValue: setting.default })
+            break
+        case "int":
+            Object.assign(parameter, { type: "int64", defaultValue: setting.default })
+            break
+        case "number":
+            Object.assign(parameter, { type: "double", defaultValue: setting.default })
+            break
+        default:
+            Object.assign(parameter, { type: "string", defaultValue: setting.default })
+        }
+        if (setting.min !== undefined)
+            Object.assign(parameter, { min: setting.min, max: setting.max, step: setting.step })
+        result.push(adjust[setting.id] ? adjust[setting.id](parameter, setting) : parameter)
+    }
+    return result
+}
+
+// A value of the dialog as the native library takes it.
+function nativeValue(setting, value) {
+    switch (setting.type) {
+    case "bool": return !!value
+    case "int":
+    case "number": return Number(value)   // int64 parameters arrive as BigInt
+    default: return String(value)
+    }
+}
+
+// name, value, name, value ... for the settings of `definition` that `values` has, followed by `extra` (more pairs,
+// such as ["input", audio]).
+function settingArguments(definition, values, extra) {
+    const result = []
+    for (const setting of definition.settings) {
+        if (!setting.repeatable && values[setting.id] !== undefined)
+            result.push(setting.id, nativeValue(setting, values[setting.id]))
+    }
+    return result.concat(extra || [])
+}
+
+// "" if the values are fine, otherwise what is wrong.
+function validate(library, definition, values, extra) {
+    return library.dispatch("effects.validate",
+        [definition.id, modelFolder()].concat(settingArguments(definition, values, extra)))
+}
+
+// A job for the effect. `extra`: more pairs, such as ["input", audio].
+function startEffect(library, definition, values, extra) {
+    return library.dispatch("effects.start", [definition.id, modelFolder(),
+        "cacheFolder", cacheFolder(), "cacheEnabled", cacheEnabled()]
+        .concat(settingArguments(definition, values, extra)))
+}
+
+// The sample rate an audio effect needs its input in (it depends on the model for some).
+function inputRate(library, definition, model) {
+    return library.dispatch("effects.inputRate", [definition.id, model])
+}
+
+exports.effectDefinition = effectDefinition
+exports.parameters = parameters
+exports.validate = validate
+exports.startEffect = startEffect
+exports.inputRate = inputRate
 exports.openLibrary = openLibrary
 exports.devices = devices
 exports.modelFolder = modelFolder

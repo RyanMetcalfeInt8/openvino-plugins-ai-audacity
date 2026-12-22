@@ -219,12 +219,41 @@ class DemixJob final : public Job
    std::string mMode;
 };
 
-std::shared_ptr<AudioData> audioDataArgument(const ext_value *args, uint32_t count, uint32_t index)
-{
-   return nativeObject<NativeAudio>(argument(args, count, index, EXT_VALUE_OBJECT).as_object, NativeObject::Kind::Audio)
-      .data();
-}
 } // namespace
+
+double demixSampleRate()
+{
+   return DEMIX_RATE;
+}
+
+std::string demixModeError(std::string_view effect, std::string_view model, std::string_view mode)
+{
+   try
+   {
+      const auto definition = demixDefinition(effect, model);
+      if (mode == "instrumental" && definition.instrumentalStem < 0)
+      {
+         return "The selected model does not support instrumental output";
+      }
+      if (mode != "instrumental" && definition.onlyInstrumental)
+      {
+         return "The selected model supports only crowd removal";
+      }
+   }
+   catch (const std::exception &error)
+   {
+      return error.what();
+   }
+   return {};
+}
+
+Job *createDemixJob(std::shared_ptr<AudioData> input, const std::string &effect, const std::string &root,
+                    const std::string &model, const std::string &device, const std::string &cacheFolder,
+                    bool cacheEnabled, int overlaps, const std::string &mode)
+{
+   const std::string cache = cacheEnabled && device != "CPU" ? cacheFolder : std::string{};
+   return new DemixJob(std::move(input), effect, installedModel(effect, root, model), device, cache, overlaps, mode);
+}
 
 namespace
 {
@@ -294,29 +323,6 @@ int32_t dispatchDemixJob(std::string_view call, const ext_value *args, uint32_t 
          return EXT_STATUS_INVALID_ARGUMENT;
       }
       returnString(result, demixModesJson(stringArgument(args, count, 0)));
-      return EXT_STATUS_OK;
-   }
-   if (call == "demix.create")
-   {
-      if (count != 9)
-      {
-         return EXT_STATUS_INVALID_ARGUMENT;
-      }
-      const std::string effect(stringArgument(args, count, 1));
-      const std::string root(stringArgument(args, count, 2));
-      const std::string token(stringArgument(args, count, 3));
-      const std::string device(stringArgument(args, count, 4));
-      const std::string cacheFolder(stringArgument(args, count, 5));
-      const bool cacheEnabled = boolArgument(args, count, 6);
-      const double overlapsValue = numberArgument(args, count, 7);
-      if (std::trunc(overlapsValue) != overlapsValue)
-      {
-         return EXT_STATUS_INVALID_ARGUMENT;
-      }
-      const std::string mode(stringArgument(args, count, 8));
-      const std::string cache = cacheEnabled && device != "CPU" ? cacheFolder : std::string{};
-      returnObject(result, new DemixJob(audioDataArgument(args, count, 0), effect, installedModel(effect, root, token),
-                                        device, cache, static_cast<int>(overlapsValue), mode));
       return EXT_STATUS_OK;
    }
    return EXT_STATUS_UNKNOWN_CALL;

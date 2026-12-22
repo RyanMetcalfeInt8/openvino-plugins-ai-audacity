@@ -206,49 +206,20 @@ class SuperResolutionJob final : public Job
    size_t mCompletedSteps = 0;
 };
 
-std::shared_ptr<AudioData> audioDataArgument(const ext_value *args, uint32_t count, uint32_t index)
-{
-   return nativeObject<NativeAudio>(argument(args, count, index, EXT_VALUE_OBJECT).as_object, NativeObject::Kind::Audio)
-      .data();
-}
-
-int integerArgument(const ext_value *args, uint32_t count, uint32_t index)
-{
-   const double value = numberArgument(args, count, index);
-   if (std::trunc(value) != value)
-   {
-      throw std::invalid_argument("Expected an integer argument");
-   }
-   return static_cast<int>(value);
-}
 } // namespace
 
-int32_t dispatchSuperResolution(std::string_view call, const ext_value *args, uint32_t count, ext_value &result)
+double superResolutionSampleRate()
 {
-   if (call == "super-resolution.create")
-   {
-      if (count != 13)
-      {
-         return EXT_STATUS_INVALID_ARGUMENT;
-      }
-      const std::string root(stringArgument(args, count, 1));
-      const std::string token(stringArgument(args, count, 2));
-      const std::string encoder(stringArgument(args, count, 3));
-      const std::string diffusion(stringArgument(args, count, 4));
-      const std::string decoder(stringArgument(args, count, 5));
-      const std::string cacheFolder(stringArgument(args, count, 6));
-      const bool cacheEnabled = boolArgument(args, count, 7);
-      const bool fiveSecondChunks = boolArgument(args, count, 8);
-      const int steps = integerArgument(args, count, 9);
-      const double guidance = numberArgument(args, count, 10);
-      const int64_t seed = integerArgument(args, count, 11);
-      const bool normalizeRms = boolArgument(args, count, 12);
-      returnObject(result, new SuperResolutionJob(audioDataArgument(args, count, 0),
-                                                  installedModel("super-resolution", root, token), encoder, diffusion,
-                                                  decoder, cacheEnabled ? cacheFolder : std::string{}, fiveSecondChunks,
-                                                  steps, guidance, seed, normalizeRms));
-      return EXT_STATUS_OK;
-   }
-   return EXT_STATUS_UNKNOWN_CALL;
+   return AUDIO_SR_RATE;
+}
+
+Job *createSuperResolutionJob(std::shared_ptr<AudioData> input, const std::string &root, const std::string &model,
+                              const std::string &encoder, const std::string &diffusion, const std::string &decoder,
+                              const std::string &cacheFolder, bool cacheEnabled, bool fiveSecondChunks, int steps,
+                              double guidance, int64_t seed, bool normalizeRms)
+{
+   return new SuperResolutionJob(std::move(input), installedModel("super-resolution", root, model), encoder, diffusion,
+                                 decoder, cacheEnabled ? cacheFolder : std::string{}, fiveSecondChunks, steps,
+                                 guidance, seed, normalizeRms);
 }
 } // namespace openvino_audacity

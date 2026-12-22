@@ -3,12 +3,20 @@
 
 #pragma once
 
-#include <cstdint>
+#include <memory>
+#include <string>
 #include <string_view>
 
-#include "extension_api.h"
+#include "audio.h"
+#include "job.h"
 
 namespace openvino_audacity
 {
-int32_t dispatchNoiseSuppression(std::string_view call, const ext_value *args, uint32_t count, ext_value &result);
-}
+// The sample rate the model works at; the input has to be given at this rate.
+double noiseSuppressionSampleRate(std::string_view model);
+
+// Throws if the model isn't installed. The caller owns the job.
+Job *createNoiseSuppressionJob(std::shared_ptr<AudioData> input, const std::string &root, const std::string &model,
+                               const std::string &device, const std::string &cacheFolder, bool cacheEnabled,
+                               double attenuation, bool postFilter);
+} // namespace openvino_audacity

@@ -249,30 +249,26 @@ int32_t dispatchTextToSpeech(std::string_view call, const ext_value *args, uint3
       returnString(result, call == "tts.voiceToken" ? available[index] : voiceName(available[index]));
       return EXT_STATUS_OK;
    }
-   if (call == "tts.create")
-   {
-      if (count < 10 || (count - 8) % 2 != 0)
-      {
-         return EXT_STATUS_INVALID_ARGUMENT;
-      }
-      const std::string root(stringArgument(args, count, 0));
-      const std::string token(stringArgument(args, count, 1));
-      const std::string device(stringArgument(args, count, 2));
-      const std::string cacheFolder(stringArgument(args, count, 3));
-      const bool cacheEnabled = boolArgument(args, count, 4);
-      const std::string voice(stringArgument(args, count, 5));
-      const std::string language(stringArgument(args, count, 6));
-      const auto channelCount = static_cast<uint32_t>(numberArgument(args, count, 7));
-      std::vector<TextBlock> blocks;
-      for (uint32_t index = 8; index < count; index += 2)
-      {
-         blocks.push_back({numberArgument(args, count, index), std::string(stringArgument(args, count, index + 1))});
-      }
-      returnObject(result, new TextToSpeechJob(installedModel("text-to-speech", root, token), device,
-                                               cacheEnabled ? cacheFolder : std::string{}, voice, language,
-                                               channelCount, std::move(blocks)));
-      return EXT_STATUS_OK;
-   }
    return EXT_STATUS_UNKNOWN_CALL;
+}
+
+std::vector<std::string> textToSpeechVoices(const std::string &root, const std::string &model)
+{
+   return voices(installedModel("text-to-speech", root, model));
+}
+
+Job *createTextToSpeechJob(const std::string &root, const std::string &model, const std::string &device,
+                           const std::string &cacheFolder, bool cacheEnabled, const std::string &voice,
+                           const std::string &language, uint32_t channelCount,
+                           const std::vector<std::pair<double, std::string>> &blocks)
+{
+   std::vector<TextBlock> textBlocks;
+   for (const auto &block : blocks)
+   {
+      textBlocks.push_back({block.first, block.second});
+   }
+   return new TextToSpeechJob(installedModel("text-to-speech", root, model), device,
+                              cacheEnabled ? cacheFolder : std::string{}, voice, language, channelCount,
+                              std::move(textBlocks));
 }
 } // namespace openvino_audacity

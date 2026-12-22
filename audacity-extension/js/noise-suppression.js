@@ -2,12 +2,8 @@ const common = require("./common.js")
 
 function createEffect() {
     const library = common.openLibrary()
-    const modelChoices = common.models(library, "noise-suppression")
-    const deviceChoices = common.devices(library)
-    if (!modelChoices.length)
-        throw new Error("No Noise Suppression models are installed")
-    if (!deviceChoices.length)
-        throw new Error("No OpenVINO inference devices are available")
+    const definition = common.effectDefinition(library, "noise-suppression")
+    const parameters = common.parameters(library, definition)
     let activeJob = null
     let completedTracks = 0
     let trackCount = 0
@@ -15,50 +11,11 @@ function createEffect() {
 
     return {
         parameters() {
-            return [
-                {
-                    id: "model",
-                    name: "Model",
-                    type: "enum",
-                    defaultValue: modelChoices[0].token,
-                    choices: modelChoices
-                },
-                {
-                    id: "device",
-                    name: "Device",
-                    type: "enum",
-                    defaultValue: deviceChoices[0].token,
-                    choices: deviceChoices
-                },
-                {
-                    id: "attenuation",
-                    name: "Attenuation Limit",
-                    unit: "dB",
-                    type: "double",
-                    defaultValue: 100,
-                    min: 0,
-                    max: 100,
-                    step: 1
-                },
-                {
-                    id: "postFilter",
-                    name: "Run DeepFilterNet3 post-filter",
-                    type: "bool",
-                    defaultValue: false
-                }
-            ]
+            return parameters
         },
 
         validate(values) {
-            if (!modelChoices.some(model => model.token === values.model))
-                return "The selected model is not installed"
-            if (!deviceChoices.some(device => device.token === values.device))
-                return "The selected OpenVINO device is not available"
-            if (!Number.isFinite(values.attenuation) || values.attenuation < 0 || values.attenuation > 100)
-                return "Attenuation must be between 0 and 100 dB"
-            if (values.postFilter && values.model !== "noise_suppression_deepfilternet3")
-                return "The post-filter is available only with DeepFilterNet3"
-            return ""
+            return common.validate(library, definition, values)
         },
 
         process(values, editSession, task) {
@@ -72,21 +29,11 @@ function createEffect() {
             return tracks.reduce((promise, track) => promise.then(previous => {
                 if (!previous || cancelled)
                     return false
-                const sampleRate = library.dispatch("noise.sampleRate", [values.model])
                 const input = common.readAudio(
                     library, track, selection.start, selection.end,
-                    track.channelCount, sampleRate)
+                    track.channelCount, common.inputRate(library, definition, values.model))
                 try {
-                    activeJob = library.dispatch("noise.create", [
-                        input,
-                        common.modelFolder(),
-                        values.model,
-                        values.device,
-                        common.cacheFolder(),
-                        common.cacheEnabled(),
-                        values.attenuation,
-                        values.postFilter
-                    ])
+                    activeJob = common.startEffect(library, definition, values, ["input", input])
                 } finally {
                     common.destroy(library, input)
                 }

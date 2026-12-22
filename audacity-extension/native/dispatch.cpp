@@ -13,6 +13,7 @@
 
 #include "audio.h"
 #include "demix_job.h"
+#include "effects.h"
 #include "job.h"
 #include "model_catalog.h"
 #include "noise_suppression.h"
@@ -41,6 +42,11 @@ const std::vector<std::string> &availableDevices()
    return devices;
 }
 } // namespace
+
+const std::vector<std::string> &availableDeviceNames()
+{
+   return availableDevices();
+}
 
 const ext_value &argument(const ext_value *args, uint32_t count, uint32_t index, uint32_t type)
 {
@@ -131,19 +137,11 @@ int32_t dispatch(std::string_view call, const ext_value *args, uint32_t count, e
    {
       return status;
    }
-   if (const int32_t status = dispatchNoiseSuppression(call, args, count, result); status != EXT_STATUS_UNKNOWN_CALL)
-   {
-      return status;
-   }
    if (const int32_t status = dispatchDemixJob(call, args, count, result); status != EXT_STATUS_UNKNOWN_CALL)
    {
       return status;
    }
-   if (const int32_t status = dispatchSuperResolution(call, args, count, result); status != EXT_STATUS_UNKNOWN_CALL)
-   {
-      return status;
-   }
-   if (const int32_t status = dispatchSpeechToText(call, args, count, result); status != EXT_STATUS_UNKNOWN_CALL)
+   if (const int32_t status = dispatchEffects(call, args, count, result); status != EXT_STATUS_UNKNOWN_CALL)
    {
       return status;
    }

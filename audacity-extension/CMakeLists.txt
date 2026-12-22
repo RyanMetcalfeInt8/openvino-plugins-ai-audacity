@@ -10,6 +10,8 @@ add_library(openvino MODULE
     native/audio.h
     native/demix_job.cpp
     native/demix_job.h
+    native/effects.cpp
+    native/effects.h
     native/dispatch.cpp
     native/dispatch.h
     native/extension_api.h
@@ -168,3 +170,15 @@ add_custom_target(package_mext
         -P "${CMAKE_CURRENT_LIST_DIR}/cmake/package.cmake"
     DEPENDS openvino
     VERBATIM)
+
+# ov_bench: runs the effects from the command line (no Audacity needed). It only loads the native library at run time,
+# so it has no OpenVINO/Torch dependency of its own. Not part of the extension package.
+add_executable(ov_bench tools/ov_bench/ov_bench.cpp)
+target_compile_features(ov_bench PRIVATE cxx_std_17)
+target_include_directories(ov_bench PRIVATE native)
+target_link_libraries(ov_bench PRIVATE ${CMAKE_DL_LIBS})
+find_package(Threads REQUIRED)
+target_link_libraries(ov_bench PRIVATE Threads::Threads)
+if(WIN32)
+    target_link_libraries(ov_bench PRIVATE psapi)
+endif()

@@ -1,15 +1,5 @@
 const common = require("./common.js")
 
-const languageChoices = [
-    { token: "en-us", name: "English (US)" },
-    { token: "en-gb", name: "English (UK)" },
-    { token: "es", name: "Spanish" },
-    { token: "fr-fr", name: "French" },
-    { token: "hi", name: "Hindi" },
-    { token: "it", name: "Italian" },
-    { token: "pt-br", name: "Portuguese (Brazil)" }
-]
-
 function voiceChoices(library, model) {
     const folder = common.modelFolder()
     const count = library.dispatch("tts.voiceCount", [folder, model])
@@ -58,15 +48,12 @@ function hasSelectedLabelTracks() {
 
 function createEffect() {
     const library = common.openLibrary()
+    const definition = common.effectDefinition(library, "text-to-speech")
     const modelChoices = common.models(library, "text-to-speech")
-    const deviceChoices = common.devices(library)
-    const voicesByModel = {}
     const allVoices = []
     const seenVoices = new Set()
     for (const model of modelChoices) {
-        const choices = voiceChoices(library, model.token)
-        voicesByModel[model.token] = choices
-        for (const choice of choices) {
+        for (const choice of voiceChoices(library, model.token)) {
             if (!seenVoices.has(choice.token)) {
                 seenVoices.add(choice.token)
                 allVoices.push(choice)
@@ -75,8 +62,6 @@ function createEffect() {
     }
     if (!modelChoices.length)
         throw new Error("No Text-to-Speech models are installed")
-    if (!deviceChoices.length)
-        throw new Error("No OpenVINO inference devices are available")
     if (!allVoices.length)
         throw new Error("No Text-to-Speech voices are installed")
     let activeJob = null
@@ -91,33 +76,23 @@ function createEffect() {
             const textSources = [{ token: "manual", name: "Manual text" }]
             if (labelsAvailable)
                 textSources.push({ token: "labels", name: "Selected labels" })
-            return [
-                { id: "model", name: "Model", type: "enum", defaultValue: modelChoices[0].token, choices: modelChoices },
-                { id: "device", name: "Device", type: "enum", defaultValue: deviceChoices[0].token, choices: deviceChoices },
-                { id: "voice", name: "Voice", type: "enum", defaultValue: preferredVoice, choices: allVoices },
-                { id: "language", name: "Language", type: "enum", defaultValue: "en-us", choices: languageChoices },
-                {
-                    id: "textSource", name: "Text Source", type: "enum", restore: false,
-                    defaultValue: labelsAvailable ? "labels" : "manual", choices: textSources
-                },
-                { id: "text", name: "Text", type: "string", defaultValue: "" }
-            ]
+            const result = common.parameters(library, definition, {
+                voice: { defaultValue: preferredVoice, choices: allVoices }
+            })
+            // Where the text comes from is the host's business (the selection), so it is not a native setting.
+            result.splice(result.findIndex(parameter => parameter.id === "text"), 0, {
+                id: "textSource", name: "Text Source", type: "enum", restore: false,
+                defaultValue: labelsAvailable ? "labels" : "manual", choices: textSources
+            })
+            return result
         },
 
         validate(values) {
-            if (!modelChoices.some(model => model.token === values.model))
-                return "The selected model is not installed"
-            if (!deviceChoices.some(device => device.token === values.device))
-                return "The selected OpenVINO device is not available"
-            if (!voicesByModel[values.model].some(voice => voice.token === values.voice))
-                return "The selected voice is not installed for this model"
-            if (!languageChoices.some(language => language.token === values.language))
-                return "The selected language is invalid"
             if (values.textSource === "manual" && !values.text.trim())
                 return "Enter text to generate speech"
             if (values.textSource !== "manual" && values.textSource !== "labels")
                 return "The selected text source is invalid"
-            return ""
+            return common.validate(library, definition, values)
         },
 
         process(values, editSession, task) {
@@ -162,15 +137,13 @@ function createEffect() {
             const tracks = selection.audioTracks
             const channelCount = tracks.length ? tracks[0].channelCount : 1
             mark("arguments")
-            const callArguments = [
-                common.modelFolder(), values.model, values.device,
-                common.cacheFolder(), common.cacheEnabled(), values.voice, values.language, channelCount
-            ]
+            // The text goes in blocks: each starts at its time, relative to the first.
+            const extra = ["channels", channelCount]
             for (const block of blocks)
-                callArguments.push(block.start - baseStart, block.text)
+                extra.push("textStart", block.start - baseStart, "text", block.text)
 
-            mark("tts.create")
-            activeJob = library.dispatch("tts.create", callArguments)
+            mark("effects.start")
+            activeJob = common.startEffect(library, definition, values, extra)
             cancelled = false
             mark("job.run")
             return library.dispatchWorker("job.run", [activeJob]).then(

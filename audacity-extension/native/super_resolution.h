@@ -4,11 +4,19 @@
 #pragma once
 
 #include <cstdint>
-#include <string_view>
+#include <memory>
+#include <string>
 
-#include "extension_api.h"
+#include "audio.h"
+#include "job.h"
 
 namespace openvino_audacity
 {
-int32_t dispatchSuperResolution(std::string_view call, const ext_value *args, uint32_t count, ext_value &result);
-}
+double superResolutionSampleRate();
+
+// Throws if the model isn't installed. The caller owns the job.
+Job *createSuperResolutionJob(std::shared_ptr<AudioData> input, const std::string &root, const std::string &model,
+                              const std::string &encoder, const std::string &diffusion, const std::string &decoder,
+                              const std::string &cacheFolder, bool cacheEnabled, bool fiveSecondChunks, int steps,
+                              double guidance, int64_t seed, bool normalizeRms);
+} // namespace openvino_audacity

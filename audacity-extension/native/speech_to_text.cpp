@@ -238,46 +238,31 @@ ov::genai::StreamingStatus AsrStreamer::write(const std::vector<int64_t> &)
 
 void AsrStreamer::end() {}
 
-std::shared_ptr<AudioData> audioDataArgument(const ext_value *args, uint32_t count, uint32_t index)
-{
-   return nativeObject<NativeAudio>(argument(args, count, index, EXT_VALUE_OBJECT).as_object, NativeObject::Kind::Audio)
-      .data();
-}
 } // namespace
 
-int32_t dispatchSpeechToText(std::string_view call, const ext_value *args, uint32_t count, ext_value &result)
+double speechToTextSampleRate()
 {
-   if (call != "speechToText.create")
-   {
-      return EXT_STATUS_UNKNOWN_CALL;
-   }
-   // Arguments: input, modelRoot, model, device, cacheFolder, cacheEnabled, task, language, initialPrompt,
-   // hotwords, useVad, vadMaxEndSilenceMs, vadMaxSegmentMs, vadSpeechNoiseThreshold
-   if (count != 14)
-   {
-      return EXT_STATUS_INVALID_ARGUMENT;
-   }
-   const std::string root(stringArgument(args, count, 1));
-   const std::string token(stringArgument(args, count, 2));
-   const std::string device(stringArgument(args, count, 3));
-   const std::string cacheFolder(stringArgument(args, count, 4));
-   const bool cacheEnabled = boolArgument(args, count, 5);
+   return ASR_RATE;
+}
 
+Job *createSpeechToTextJob(std::shared_ptr<AudioData> input, const std::string &root, const std::string &model,
+                           const std::string &device, const std::string &cacheFolder, bool cacheEnabled,
+                           const std::string &task, const std::string &language, const std::string &initialPrompt,
+                           const std::string &hotwords, bool useVad, double vadEndSilenceMs, double vadMaxSegmentMs,
+                           double vadThreshold)
+{
    VadParams vadParams;
    std::optional<InstalledModel> vadModel;
-   if (boolArgument(args, count, 10))
+   if (useVad)
    {
-      const double endSilence = numberArgument(args, count, 11);
-      const double maxSegment = numberArgument(args, count, 12);
-      const double threshold = numberArgument(args, count, 13);
-      if (!(endSilence >= 100.0 && endSilence <= 5000.0) || !(maxSegment >= 1000.0 && maxSegment <= 30000.0) ||
-          !(threshold >= 0.0 && threshold <= 1.0))
+      if (!(vadEndSilenceMs >= 100.0 && vadEndSilenceMs <= 5000.0) ||
+          !(vadMaxSegmentMs >= 1000.0 && vadMaxSegmentMs <= 30000.0) || !(vadThreshold >= 0.0 && vadThreshold <= 1.0))
       {
-         return EXT_STATUS_INVALID_ARGUMENT;
+         throw std::invalid_argument("The voice activity detection settings are out of range");
       }
-      vadParams.maxEndSilenceMs = static_cast<size_t>(endSilence);
-      vadParams.maxSegmentMs = static_cast<size_t>(maxSegment);
-      vadParams.speechNoiseThreshold = threshold;
+      vadParams.maxEndSilenceMs = static_cast<size_t>(vadEndSilenceMs);
+      vadParams.maxSegmentMs = static_cast<size_t>(vadMaxSegmentMs);
+      vadParams.speechNoiseThreshold = vadThreshold;
 
       const auto vadModels = installedModels("voice-activity-detection", root);
       if (vadModels.empty())
@@ -286,14 +271,8 @@ int32_t dispatchSpeechToText(std::string_view call, const ext_value *args, uint3
       }
       vadModel = vadModels.front();
    }
-
-   returnObject(result, new SpeechToTextJob(audioDataArgument(args, count, 0),
-                                            installedModel("speech-to-text", root, token), device,
-                                            cacheEnabled ? cacheFolder : std::string{},
-                                            std::string(stringArgument(args, count, 6)),
-                                            std::string(stringArgument(args, count, 7)),
-                                            std::string(stringArgument(args, count, 8)),
-                                            std::string(stringArgument(args, count, 9)), std::move(vadModel), vadParams));
-   return EXT_STATUS_OK;
+   return new SpeechToTextJob(std::move(input), installedModel("speech-to-text", root, model), device,
+                              cacheEnabled ? cacheFolder : std::string{}, task, language, initialPrompt, hotwords,
+                              std::move(vadModel), vadParams);
 }
 } // namespace openvino_audacity

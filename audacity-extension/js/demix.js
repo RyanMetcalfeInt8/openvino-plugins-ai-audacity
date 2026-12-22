@@ -2,12 +2,8 @@ const common = require("./common.js")
 
 function createEffect(config) {
     const library = common.openLibrary()
-    const modelChoices = common.models(library, config.effect)
-    const deviceChoices = common.devices(library)
-    if (!modelChoices.length)
-        throw new Error(`No ${config.title} models are installed`)
-    if (!deviceChoices.length)
-        throw new Error("No OpenVINO inference devices are available")
+    const definition = common.effectDefinition(library, config.effect)
+    const parameters = common.parameters(library, definition)
     let activeJob = null
     let completedTracks = 0
     let trackCount = 0
@@ -15,51 +11,11 @@ function createEffect(config) {
 
     return {
         parameters() {
-            const result = [{
-                id: "model",
-                name: "Model",
-                type: "enum",
-                defaultValue: modelChoices[0].token,
-                choices: modelChoices
-            }]
-            if (config.modes) {
-                result.push({
-                    id: "mode",
-                    name: "Separation Mode",
-                    type: "enum",
-                    defaultValue: config.modes[0].token,
-                    choices: config.modes
-                })
-            }
-            result.push(
-                {
-                    id: "device",
-                    name: "Device",
-                    type: "enum",
-                    defaultValue: deviceChoices[0].token,
-                    choices: deviceChoices
-                },
-                {
-                    id: "overlaps",
-                    name: "Overlaps",
-                    type: "int64",
-                    defaultValue: 2,
-                    min: 1,
-                    max: 8,
-                    step: 1
-                })
-            return result
+            return parameters
         },
 
         validate(values) {
-            if (!modelChoices.some(model => model.token === values.model))
-                return "The selected model is not installed"
-            if (!deviceChoices.some(device => device.token === values.device))
-                return "The selected OpenVINO device is not available"
-            const overlaps = Number(values.overlaps)
-            if (!Number.isInteger(overlaps) || overlaps < 1 || overlaps > 8)
-                return "Overlaps must be an integer between 1 and 8"
-            return config.validate ? config.validate(values) : ""
+            return common.validate(library, definition, values)
         },
 
         process(values, editSession, task) {
@@ -75,19 +31,9 @@ function createEffect(config) {
                     return false
                 const input = common.readAudio(
                     library, track, selection.start, selection.end,
-                    track.channelCount, 44100)
+                    track.channelCount, common.inputRate(library, definition, values.model))
                 try {
-                    activeJob = library.dispatch("demix.create", [
-                        input,
-                        config.effect,
-                        common.modelFolder(),
-                        values.model,
-                        values.device,
-                        common.cacheFolder(),
-                        common.cacheEnabled(),
-                        Number(values.overlaps),
-                        values.mode || "all"
-                    ])
+                    activeJob = common.startEffect(library, definition, values, ["input", input])
                 } finally {
                     common.destroy(library, input)
                 }

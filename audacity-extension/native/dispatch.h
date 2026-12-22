@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "extension_api.h"
 
@@ -23,6 +24,9 @@ void returnBool(ext_value &result, bool value);
 void returnNumber(ext_value &result, double value);
 void returnString(ext_value &result, std::string value);
 void returnObject(ext_value &result, void *value);
+
+// The OpenVINO devices that can be used for inference.
+const std::vector<std::string> &availableDeviceNames();
 
 int32_t dispatch(std::string_view call, const ext_value *args, uint32_t count, ext_value &result);
 } // namespace openvino_audacity
