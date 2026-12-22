@@ -226,7 +226,9 @@ std::string catalogJson(std::string_view root)
          }
       }
 
-      const char *state = missing.empty() ? "installed" : (missing.size() < files || anyStaged ? "partial" : "missing");
+      // "update": all files are there, but they are not of the revision this build expects (or have no stamp).
+      const char *state = missing.empty() ? (isOutdated(*model, root) ? "update" : "installed")
+                                          : (missing.size() < files || anyStaged ? "partial" : "missing");
       if (!first)
       {
          json += ",";
@@ -288,6 +290,11 @@ std::size_t removeModel(const ModelDefinition &model, std::string_view root)
          {
             removeEmptyFolders(staged.parent_path(), base);
          }
+      }
+      const fs::path stamp = base / fs::u8path(part->relative_path) / fs::u8path(std::string(revisionStampName()));
+      if (fs::remove(stamp, error))
+      {
+         removeEmptyFolders(stamp.parent_path(), base);
       }
    }
    return removed;

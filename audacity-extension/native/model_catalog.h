@@ -48,7 +48,25 @@ std::vector<const model_download_manifest::ModelInfo *> modelParts(const ModelDe
 // under the given model root. Empty means the model is completely installed.
 std::vector<std::string> missingFiles(const ModelDefinition &definition, std::string_view root);
 
-// The models of an effect that are completely installed under the model root.
+// Revision stamps. Every installed part of a model has a file ".ov_model_revision" ("revision=<value>") in its folder,
+// written after its files were verified. It holds the manifest's revision (normally the Hugging Face commit the files
+// come from). Files that are all present but carry no stamp, or another revision than this build expects, are
+// "outdated": they are not offered to the effects until they are installed again, which only downloads files whose
+// checksum differs. The file name and format are the same as in the AU3 plugins, so both share model folders.
+std::string_view revisionStampName();
+std::string installedRevision(const model_download_manifest::ModelInfo &part, std::string_view root); // "" if none
+bool revisionCurrent(const model_download_manifest::ModelInfo &part, std::string_view root);
+// Returns an error message, empty on success. Does nothing for a part without a revision.
+std::string writeRevisionStamp(const model_download_manifest::ModelInfo &part, std::string_view root);
+// All files present, but a stamp is missing or differs.
+bool isOutdated(const ModelDefinition &definition, std::string_view root);
+
+// Development aid: environment variable OPENVINO_AI_SKIP_MODEL_CHECKS (any value but "" or "0"; the older name
+// OPENVINO_AI_SKIP_MODEL_SIZE_CHECK works too) makes the file sizes and revision stamps be ignored, so that a
+// re-exported model can be tried out by copying its files over the installed ones.
+bool modelChecksDisabled();
+
+// The models of an effect that are completely installed (and up to date) under the model root.
 std::vector<InstalledModel> installedModels(std::string_view effect, std::string_view root);
 
 InstalledModel installedModel(std::string_view effect, std::string_view root, std::string_view token);

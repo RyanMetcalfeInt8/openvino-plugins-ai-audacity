@@ -343,8 +343,8 @@ Rectangle {
                     required property string detail
 
                     readonly property bool shown: root.filter === "all"
-                                                  || (root.filter === "installed" && state === "installed")
-                                                  || (root.filter === "missing" && state !== "installed")
+                                                  || (root.filter === "installed" && (state === "installed" || state === "update"))
+                                                  || (root.filter === "missing" && state !== "installed" && state !== "update")
 
                     width: listView.width
                     height: shown ? (busy ? 74 : 48) : 0
@@ -381,6 +381,8 @@ Rectangle {
                                 visible: !rowItem.busy
                                 text: rowItem.state === "installed"
                                       ? root.formatBytes(rowItem.bytes)
+                                      : rowItem.state === "update"
+                                        ? root.formatBytes(rowItem.bytes) + " - these files are not of the version this release expects"
                                       : rowItem.state === "partial"
                                         ? rowItem.missingFiles + " of " + rowItem.files + " files missing - "
                                           + root.formatBytes(rowItem.missingBytes) + " to download"
@@ -417,10 +419,12 @@ Rectangle {
 
                         Text {
                             visible: !rowItem.busy
-                            text: rowItem.state === "installed" ? "Installed" : rowItem.state === "partial" ? "Incomplete" : "Not installed"
-                            color: rowItem.state === "installed" ? "#5fbf6a" : rowItem.state === "partial" ? "#e0b050" : root.theme.fontSecondaryColor
+                            text: rowItem.state === "installed" ? "Installed" : rowItem.state === "update" ? "Update available"
+                                  : rowItem.state === "partial" ? "Incomplete" : "Not installed"
+                            color: rowItem.state === "installed" ? "#5fbf6a"
+                                   : rowItem.state === "partial" || rowItem.state === "update" ? "#e0b050" : root.theme.fontSecondaryColor
                             font: root.theme.bodyBoldFont
-                            Layout.preferredWidth: 90
+                            Layout.preferredWidth: 120
                             horizontalAlignment: Text.AlignRight
                         }
 
@@ -438,7 +442,7 @@ Rectangle {
                             visible: !rowItem.busy && rowItem.state !== "installed"
                             enabled: rowItem.downloadable
                             primary: true
-                            text: rowItem.state === "partial" ? "Resume" : "Install"
+                            text: rowItem.state === "partial" ? "Resume" : rowItem.state === "update" ? "Update" : "Install"
                             onClicked: root.install(rowItem.modelId)
                         }
                         FlatButton {

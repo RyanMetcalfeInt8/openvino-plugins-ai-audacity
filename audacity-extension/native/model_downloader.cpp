@@ -119,6 +119,10 @@ class Installation
             return failed("Unknown model dependency");
          }
          const fs::path partFolder = pathFromUtf8(part->relative_path);
+         // Files of a part whose revision stamp is missing or differs are checked by checksum even if their size is
+         // right: that is how an update keeps the files that did not change, and how files without a stamp (copied
+         // by hand, or from before stamps existed) are adopted.
+         const bool verifyPart = mOptions.verifyExisting || !revisionCurrent(*part, root);
          for (std::size_t index = 0; index < part->file_count; ++index)
          {
             const manifest::ModelFileInfo &file = part->files[index];
@@ -132,7 +136,7 @@ class Installation
 
             if (isCompleteFile(task.finalPath, task.size))
             {
-               if (!mOptions.verifyExisting || task.sha256.empty() || sha256File(task.finalPath) == task.sha256)
+               if (!verifyPart || task.sha256.empty() || sha256File(task.finalPath) == task.sha256)
                {
                   continue;
                }
@@ -154,7 +158,7 @@ class Installation
       }
       if (mTasks.empty())
       {
-         return {InstallStatus::Installed, {}};
+         return stamp(parts, root);
       }
 
       // Disk space for what's left to download.
@@ -194,10 +198,24 @@ class Installation
          }
       }
       cleanStaging(rootPath / STAGING_FOLDER);
-      return {InstallStatus::Installed, {}};
+      return stamp(parts, root);
    }
 
  private:
+   // Records the revision of every part, now that all of its files are in place and verified.
+   static InstallResult stamp(const std::vector<const manifest::ModelInfo *> &parts, std::string_view root)
+   {
+      for (const auto *part : parts)
+      {
+         const std::string error = writeRevisionStamp(*part, root);
+         if (!error.empty())
+         {
+            return failed(error);
+         }
+      }
+      return {InstallStatus::Installed, {}};
+   }
+
    static InstallResult failed(std::string message)
    {
       return {InstallStatus::Failed, std::move(message)};

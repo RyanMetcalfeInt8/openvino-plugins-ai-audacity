@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "model_catalog.h"
+#include "path_utils.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdlib>
+#include <fstream>
 #include <string>
 #include <string_view>
 #include <stdexcept>
@@ -102,17 +104,15 @@ std::filesystem::path pathFor(std::string_view root, std::string_view relative)
    return std::filesystem::u8path(std::string(root)) / std::filesystem::u8path(std::string(relative));
 }
 
-// Development aid: with OPENVINO_AI_SKIP_MODEL_SIZE_CHECK set (to anything but "" or "0"), a model file only has to
-// exist to count as installed, so a re-exported model whose size differs from the manifest can be tried out.
-bool sizeCheckDisabled()
+bool environmentFlag(const char *name)
 {
-   const char *value = std::getenv("OPENVINO_AI_SKIP_MODEL_SIZE_CHECK");
+   const char *value = std::getenv(name);
    return value && *value && std::string_view(value) != "0";
 }
 
 void collectMissing(const manifest::ModelInfo &info, std::string_view root, std::vector<std::string> &missing)
 {
-   const bool skipSize = sizeCheckDisabled();
+   const bool skipSize = modelChecksDisabled();
    const auto base = pathFor(root, info.relative_path);
    for (std::size_t index = 0; index < info.file_count; ++index)
    {
@@ -206,6 +206,93 @@ std::vector<std::string> missingFiles(const ModelDefinition &definition, std::st
    return missing;
 }
 
+std::string_view revisionStampName()
+{
+   return ".ov_model_revision";
+}
+
+bool modelChecksDisabled()
+{
+   return environmentFlag("OPENVINO_AI_SKIP_MODEL_CHECKS") || environmentFlag("OPENVINO_AI_SKIP_MODEL_SIZE_CHECK");
+}
+
+namespace
+{
+std::filesystem::path stampPath(const manifest::ModelInfo &part, std::string_view root)
+{
+   return pathFor(root, part.relative_path) / std::filesystem::u8path(std::string(revisionStampName()));
+}
+} // namespace
+
+std::string installedRevision(const manifest::ModelInfo &part, std::string_view root)
+{
+   std::ifstream file(stampPath(part, root));
+   std::string line;
+   while (std::getline(file, line))
+   {
+      while (!line.empty() && (line.back() == '\r' || line.back() == '\n'))
+      {
+         line.pop_back();
+      }
+      if (line.rfind("revision=", 0) == 0)
+      {
+         return line.substr(9);
+      }
+   }
+   return {};
+}
+
+bool revisionCurrent(const manifest::ModelInfo &part, std::string_view root)
+{
+   const std::string_view expected = part.revision ? part.revision : "";
+   return expected.empty() || modelChecksDisabled() || installedRevision(part, root) == expected;
+}
+
+std::string writeRevisionStamp(const manifest::ModelInfo &part, std::string_view root)
+{
+   const std::string_view revision = part.revision ? part.revision : "";
+   if (revision.empty())
+   {
+      return {};
+   }
+   const auto path = stampPath(part, root);
+   auto temporary = path;
+   temporary += ".tmp";
+   std::error_code error;
+   std::filesystem::create_directories(path.parent_path(), error);
+   {
+      std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+      file << "revision=" << revision << "\n";
+      if (!file.flush())
+      {
+         return "Could not write the revision stamp in " + toUtf8(path.parent_path());
+      }
+   }
+   std::filesystem::remove(path, error);
+   std::filesystem::rename(temporary, path, error);
+   if (error)
+   {
+      return "Could not write the revision stamp in " + toUtf8(path.parent_path()) + ": " + error.message();
+   }
+   return {};
+}
+
+bool isOutdated(const ModelDefinition &definition, std::string_view root)
+{
+   if (root.empty() || !definition.info || !missingFiles(definition, root).empty())
+   {
+      return false;
+   }
+   for (const auto *part : modelParts(definition))
+   {
+      if (!revisionCurrent(*part, root))
+      {
+         return true;
+      }
+   }
+   return false;
+}
+
 std::vector<InstalledModel> installedModels(std::string_view effect, std::string_view root)
 {
    std::vector<InstalledModel> result;
@@ -215,7 +302,7 @@ std::vector<InstalledModel> installedModels(std::string_view effect, std::string
    }
    for (const ModelDefinition *definition : knownModels(effect))
    {
-      if (missingFiles(*definition, root).empty())
+      if (missingFiles(*definition, root).empty() && !isOutdated(*definition, root))
       {
          result.push_back({definition, pathFor(root, definition->relativePath)});
       }
