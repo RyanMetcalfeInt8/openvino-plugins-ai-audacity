@@ -42,8 +42,13 @@ namespace ov_dsp
    {
    public:
       // window.size() == n_fft (a shorter window would have to be centered in the frame; not needed so far).
-      Stft(size_t n_fft, size_t hop, std::vector<float> window, bool normalized, unsigned threads = 1)
-         : _n_fft(n_fft), _hop(hop), _window(std::move(window)), _normalized(normalized), _threads(std::max(1u, threads))
+      // center=false: forward() takes the frames that fit in the signal as it is (torch.stft(center=False); the caller
+      // pads). zero_pad: the padding of center=True is zeros (librosa.stft, pad_mode='constant'), not reflection.
+      // inverse() is for center=True.
+      Stft(size_t n_fft, size_t hop, std::vector<float> window, bool normalized, unsigned threads = 1, bool center = true,
+         bool zero_pad = false)
+         : _n_fft(n_fft), _hop(hop), _window(std::move(window)), _normalized(normalized), _threads(std::max(1u, threads)),
+           _center(center), _zero_pad(zero_pad)
       {
          if (_window.size() != n_fft || hop == 0 || n_fft < 2)
          {
@@ -56,18 +61,21 @@ namespace ov_dsp
       }
 
       size_t bins() const { return _n_fft / 2 + 1; }
-      size_t frames_for(size_t length) const { return 1 + length / _hop; }
+      size_t frames_for(size_t length) const
+      {
+         return _center ? 1 + length / _hop : (length < _n_fft ? 0 : 1 + (length - _n_fft) / _hop);
+      }
 
       // x: rows of 'length' samples, row r starting at x + r * in_stride.
       // spec: row r starting at spec + r * spec_stride, bins() * frames_for(length) values each.
       void forward(const float* x, size_t rows, size_t length, size_t in_stride, std::complex<float>* spec, size_t spec_stride)
       {
-         if (length <= _n_fft / 2)
+         if (_center && !_zero_pad && length <= _n_fft / 2)
          {
             throw std::invalid_argument("Stft: signal too short for reflect padding");
          }
          const size_t frames = frames_for(length);
-         const size_t half = _n_fft / 2;
+         const size_t half = _center ? _n_fft / 2 : 0;
          const float scale = _normalized ? 1.f / std::sqrt(static_cast<float>(_n_fft)) : 1.f;
          const long long len = static_cast<long long>(length);
          const size_t nbins = bins();
@@ -87,6 +95,11 @@ namespace ov_dsp
                for (size_t i = 0; i < _n_fft; ++i)
                {
                   long long j = start + static_cast<long long>(i);
+                  if (_zero_pad && (j < 0 || j >= len))
+                  {
+                     frame[i] = 0.f;
+                     continue;
+                  }
                   if (j < 0)
                   {
                      j = -j;
@@ -261,6 +274,8 @@ namespace ov_dsp
       std::vector<float> _window;
       bool _normalized;
       unsigned _threads;
+      bool _center;
+      bool _zero_pad;
       std::vector<RealFft> _ffts;
       size_t _envelope_frames = 0;
       std::vector<float> _inverse_envelope;

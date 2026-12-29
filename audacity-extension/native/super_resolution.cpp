@@ -14,8 +14,6 @@
 #include <utility>
 #include <vector>
 
-#include <torch/torch.h>
-
 #include "audio.h"
 #include "audio_sr/audio_sr.h"
 #include "dispatch.h"
@@ -53,8 +51,8 @@ class SuperResolutionJob final : public Job
          mModel.definition->token == "super_resolution_speech_fp16" ? ov_audiosr::AudioSRModel::SPEECH : ov_audiosr::AudioSRModel::BASIC;
       const auto chunkSize =
          mFiveSecondChunks ? ov_audiosr::AudioSRModelChunkSize::FIVE_SEC : ov_audiosr::AudioSRModelChunkSize::TEN_SEC;
-      ov_audiosr::AudioSR audioSr(toUtf8(mModel.path), mEncoderDevice, mEncoderDevice, mDiffusionDevice,
-                                  mDecoderDevice, modelSelection, chunkSize, mCache);
+      ov_audiosr::AudioSR audioSr(toUtf8(mModel.path), mEncoderDevice, mDiffusionDevice, mDecoderDevice, modelSelection,
+                                  chunkSize, mCache);
       if (cancelled())
       {
          return;
@@ -62,7 +60,7 @@ class SuperResolutionJob final : public Job
 
       auto output = std::make_shared<AudioData>(mInput->channelCount, AUDIO_SR_RATE);
       const size_t segmentsPerChannel = segments(mInput->samples[0]->size(), audioSr.nchunk_samples()).size();
-      mTotalSteps = std::max<size_t>(1, segmentsPerChannel * mInput->channelCount * static_cast<size_t>(mSteps));
+      mTotalSteps = std::max<size_t>(1, segmentsPerChannel * mInput->channelCount * ov_audiosr::AudioSR::step_count(mSteps));
 
       for (size_t channel = 0; channel < mInput->channelCount; ++channel)
       {
@@ -116,24 +114,6 @@ class SuperResolutionJob final : public Job
       return std::sqrt(squares / count);
    }
 
-   static std::vector<float> lowpass(const torch::Tensor &waveform, double cutoff)
-   {
-      auto samples = waveform.squeeze().contiguous();
-      auto spectrum = torch::fft::rfft(samples);
-      const int64_t bins = spectrum.size(0);
-      const double limitedCutoff = std::clamp(cutoff, 0.0, AUDIO_SR_RATE / 2.0);
-      const int64_t retained = std::clamp<int64_t>(
-         static_cast<int64_t>(std::floor(limitedCutoff / (AUDIO_SR_RATE / 2.0) * (bins - 1))) + 1, 1, bins);
-      if (retained < bins)
-      {
-         spectrum.index_put_({torch::indexing::Slice(retained, torch::indexing::None)}, 0);
-      }
-      auto filtered = torch::fft::irfft(spectrum, samples.size(0)).contiguous();
-      std::vector<float> result(static_cast<size_t>(filtered.size(0)));
-      std::memcpy(result.data(), filtered.data_ptr<float>(), result.size() * sizeof(float));
-      return result;
-   }
-
    bool processChannel(ov_audiosr::AudioSR &audioSr, const std::vector<float> &input, std::vector<float> &output)
    {
       output.resize(input.size());
@@ -146,10 +126,7 @@ class SuperResolutionJob final : public Job
             return false;
          }
          const auto [offset, count] = channelSegments[segmentIndex];
-         ov_audiosr::Batch batch;
-         audioSr.normalize_and_pad(const_cast<float *>(input.data() + offset), count, batch);
-         auto filtered = lowpass(batch.waveform, batch.cutoff_freq);
-         batch.waveform_lowpass = torch::from_blob(filtered.data(), {1, static_cast<int64_t>(filtered.size())});
+         const auto batch = audioSr.normalize_and_pad(input.data() + offset, count);
 
          auto intermediate = audioSr.run_audio_sr_stage1(batch, mSeed);
          ov_audiosr::CallbackParams callback{reportStep, this};
@@ -158,12 +135,12 @@ class SuperResolutionJob final : public Job
          {
             return false;
          }
-         auto generated = audioSr.run_audio_sr_stage3(intermediate, batch).contiguous();
-         if (generated.numel() < static_cast<int64_t>(count))
+         auto generated = audioSr.run_audio_sr_stage3(intermediate, batch);
+         if (generated.size() < count)
          {
             throw std::runtime_error("Super resolution returned too few samples");
          }
-         auto *generatedSamples = generated.data_ptr<float>();
+         auto *generatedSamples = generated.data();
          if (mNormalizeRms)
          {
             const double outputRms = rms(generatedSamples, count);

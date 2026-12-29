@@ -1,28 +1,24 @@
 #include "ddpm_latent_diffusion.h"
 #include "autoencoder.h"
-#include "distributions.h"
 #include "ddim_sampler.h"
 
-#define MODEL_FILE_EXT ".xml"
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <cstring>
+#include <map>
+
+#include <dsp/stft.h>
 
 namespace ov_audiosr
 {
-
-   void DDPMLatentDiffusion::_init_vae()
+   namespace
    {
-      auto& core = _config->core;
+      constexpr size_t MEL_BINS = 256;
 
-      auto modelpath = FullPath(_config->model_folder, "vae_feature_extract" MODEL_FILE_EXT);
-      std::shared_ptr<ov::Model> model = core.read_model(modelpath);
-
-      if (_config->chunk_size == AudioSRModelChunkSize::FIVE_SEC)
-      {
-         model->reshape({ 1,512,256 });
-      }
-
-      logBasicModelInfo(model);
-      auto compiledModel = core.compile_model(model, _config->vae_feature_extract_device);
-      _vae_feature_extract_infer = compiledModel.create_infer_request();
+      // postprocessing's STFT: librosa.stft's defaults for n_fft 2048 (hop 512, Hann, zero padded)
+      constexpr size_t PP_N_FFT = 2048;
+      constexpr size_t PP_HOP = 512;
    }
 
    void DDPMLatentDiffusion::_init_ddpm()
@@ -33,7 +29,6 @@ namespace ov_audiosr
       auto model_folder = FullPath(_config->model_folder, subfolder);
 
       auto xml_name = FullPath(model_folder, "ddpm.xml");
-      std::cout << "Reading DDPM Model: " << xml_name  << std::endl;
       std::shared_ptr<ov::Model> model = core.read_model(xml_name);
 
       if (_config->chunk_size == AudioSRModelChunkSize::FIVE_SEC)
@@ -45,7 +40,6 @@ namespace ov_audiosr
          model->reshape(port_to_shape);
       }
 
-      logBasicModelInfo(model);
       auto compiledModel = core.compile_model(model, _config->ddpm__device);
       _ddpm_infer = compiledModel.create_infer_request();
    }
@@ -54,7 +48,7 @@ namespace ov_audiosr
    {
       auto& core = _config->core;
 
-      auto modelpath = FullPath(_config->model_folder, "vocoder" MODEL_FILE_EXT);
+      auto modelpath = FullPath(_config->model_folder, "vocoder.xml");
       std::shared_ptr<ov::Model> model = core.read_model(modelpath);
 
       if (_config->chunk_size == AudioSRModelChunkSize::FIVE_SEC)
@@ -62,7 +56,6 @@ namespace ov_audiosr
          model->reshape({ 1,256,512 });
       }
 
-      logBasicModelInfo(model);
       auto compiledModel = core.compile_model(model, _config->vocoder_device);
       _vocoder_infer = compiledModel.create_infer_request();
    }
@@ -75,11 +68,12 @@ namespace ov_audiosr
          throw std::runtime_error("DDPMLatentDiffusion: config is null!");
 
       _first_stage_encoder = std::make_shared< AutoEncoder >(config);
-      _init_vae();
       _sampler = std::make_shared< DDIMSampler >(this);
       _init_ddpm();
       _init_vocoder();
    }
+
+   DDPMLatentDiffusion::~DDPMLatentDiffusion() = default;
 
    void DDPMLatentDiffusion::set_config(AudioSR_Config config)
    {
@@ -87,12 +81,6 @@ namespace ov_audiosr
          throw std::runtime_error("DDPMLatentDiffusion::set_config: config is null!");
 
       _first_stage_encoder->set_config(config);
-
-      if (_config->vae_feature_extract_device != config.vae_feature_extract_device)
-      {
-         _config->vae_feature_extract_device = config.vae_feature_extract_device;
-         _init_vae();
-      }
 
       if (_config->ddpm__device != config.ddpm__device ||
          _config->model_selection != config.model_selection)
@@ -109,200 +97,48 @@ namespace ov_audiosr
       }
    }
 
-   std::pair<torch::Tensor, torch::Tensor> DDPMLatentDiffusion::_get_input(Batch& batch, torch::Generator& gen)
-   {
-      //in LatentDiffusion get_input() first does x = super().get_input(batch, "fbank").
-      // and super (DDPM) get_input does:
-      // waveform, stft, fbank = (
-      // batch["waveform"],
-      //    batch["stft"],
-      //    batch["log_mel_spec"],
-      //    )
-      // ...
-      // ret["fbank"] = (
-      //  fbank.unsqueeze(1).to(memory_format = torch.contiguous_format).float()
-      //   )
-      // ...
-      // return ret["fbank"]
-      // And so, it essentially returns: batch["log_mel_spec"].unsqueeze(1).to(memory_format = torch.contiguous_format).float()
-      auto x = batch.log_mel_spec.unsqueeze(1).to(torch::kFloat).contiguous();
-
-      auto z = _get_first_stage_encoding(x, gen);
-
-      // xc = super().get_input(batch, "lowpass_mel")
-      auto xc = batch.lowpass_mel;
-
-      torch::Tensor c;
-      {
-         xc = xc.contiguous();
-         //dump_tensor(xc, "xc_ov.raw");
-
-         auto xc_ov = wrap_torch_tensor_as_ov(xc);
-
-         _vae_feature_extract_infer.set_input_tensor(xc_ov);
-         _vae_feature_extract_infer.infer();
-         c = wrap_ov_tensor_as_torch(_vae_feature_extract_infer.get_output_tensor()).clone();
-      }
-
-      return { z, c };
-   }
-
-   // Function to find the cutoff index in a tensor
-   static int64_t _find_cutoff_np(const torch::Tensor& x, double threshold = 0.95) {
-      double cutoff_value = x[-1].item<double>() * threshold;
-      for (int64_t i = 1; i < x.size(0); ++i) {
-         if (x[-i].item<double>() < cutoff_value) {
-            return x.size(0) - i;
-         }
-      }
-      return 0;
-   }
-
-
-   // Function to get the cutoff index using STFT
-   static int64_t _get_cutoff_index_np(const torch::Tensor& x, int64_t n_fft = 2048, int64_t hop_length = -1, int64_t win_length = -1, bool center = true) {
-      // Create a Hann window (default in librosa)
-      torch::Tensor window = torch::hann_window(win_length, torch::kFloat32);
-
-
-      // Perform STFT on the input signal (similar to librosa.stft)
-      torch::Tensor stft_x = torch::abs(torch::stft(x, /*n_fft=*/n_fft,
-         /*hop_length=*/hop_length,
-         /*win_length=*/win_length,
-         /*window=*/window,
-         /*center=*/center,
-         /*pad_mode=*/"constant",
-         /*normalized=*/false,
-         /*onesided=*/true,
-         /*return_complex*/true));
-
-      // Compute energy by summing over the last dimension and performing cumulative sum
-      torch::Tensor energy = torch::cumsum(torch::sum(stft_x, /*dim=*/-1), /*dim=*/0);
-
-      // Find the cutoff index
-      return _find_cutoff_np(energy, 0.985);
-   }
-
-   // Main post-processing function
-   static torch::Tensor postprocessing(torch::Tensor out_batch, torch::Tensor x_batch, int64_t n_fft = 2048, int64_t hop_length = -1, int64_t win_length = -1, bool center = true) {
-
-      // Default `win_length` to `n_fft` if not provided
-      if (win_length == -1) {
-         win_length = n_fft;
-      }
-
-      // Default `hop_length` to `win_length // 4` if not provided (like librosa)
-      if (hop_length == -1) {
-         hop_length = win_length / 4;
-      }
-
-      for (int64_t i = 0; i < out_batch.size(0); ++i) {
-         torch::Tensor out = out_batch[i][0];
-         torch::Tensor x = x_batch[i][0].cpu();
-
-         //std::cout << "calling _get_cutoff_index_np with x of shape = " << x.sizes() << std::endl;
-
-         // Get cutoff index using the helper function
-         int64_t cutoffratio = _get_cutoff_index_np(x, n_fft, hop_length, win_length, center);
-
-         int64_t length = out.size(0);
-
-         // Create a Hann window (default in librosa)
-         torch::Tensor window = torch::hann_window(win_length == -1 ? n_fft : win_length, torch::kFloat32);
-
-         // Compute STFTs
-         torch::Tensor stft_gt = torch::stft(x, n_fft, hop_length, win_length, window, center, "constant", false, true, true);
-         torch::Tensor stft_out = torch::stft(out, n_fft, hop_length, win_length, window, center, "constant", false, true, true);
-
-         // Compute energy ratio
-         double energy_gt = torch::sum(torch::abs(stft_gt.index({ cutoffratio, torch::indexing::Slice() }))).item<double>();
-         double energy_out = torch::sum(torch::abs(stft_out.index({ cutoffratio, torch::indexing::Slice() }))).item<double>();
-         double energy_ratio = energy_gt / energy_out;
-
-         // Clamp energy_ratio between 0.8 and 1.2
-         energy_ratio = std::min(std::max(energy_ratio, 0.8), 1.2);
-
-         // Adjust STFT output based on energy ratio and cutoff
-         stft_out.index({ torch::indexing::Slice(torch::indexing::None, cutoffratio), torch::indexing::Slice() }) =
-            stft_gt.index({ torch::indexing::Slice(torch::indexing::None, cutoffratio), torch::indexing::Slice() }) / energy_ratio;
-
-         // Perform inverse STFT (ISTFT)
-         torch::Tensor out_renewed = torch::istft(stft_out, n_fft, hop_length, win_length, window, center, false, ::std::nullopt, length);
-
-         //std::cout << "out_renewed size = " << out_renewed.sizes() << std::endl;
-         //std::cout << "out_batch size = " << out_batch.sizes() << std::endl;
-
-         // Update the output batch
-         out_batch[i] = out_renewed;
-      }
-
-      return out_batch;
-   }
-
-   struct DDPMLatentDiffusion::DDPMLatentDiffusionIntermediate
-   {
-      //common across stages
-      torch::Generator gen;
-
-      //stage 1 output
-      torch::Tensor input_z;
-      torch::Tensor input_c;
-
-      //stage 2 output
-      torch::Tensor samples;
-
-   };
-
-   std::shared_ptr< DDPMLatentDiffusion::DDPMLatentDiffusionIntermediate > DDPMLatentDiffusion::generate_batch_stage1(Batch& batch, int64_t seed)
+   std::shared_ptr< DDPMLatentDiffusion::DDPMLatentDiffusionIntermediate > DDPMLatentDiffusion::generate_batch_stage1(const Batch& batch, int64_t seed)
    {
       auto intermediate = std::make_shared< DDPMLatentDiffusionIntermediate >();
+      intermediate->rng = TorchRng(static_cast<uint64_t>(seed));
 
-      intermediate->gen = at::detail::createCPUGenerator();
-      intermediate->gen.set_current_seed(seed);
+      const size_t latent_size = _first_stage_encoder->latent_size();
+      if (batch.lowpass_mel.size() != static_cast<size_t>(batch.target_frame) * MEL_BINS)
+      {
+         throw std::runtime_error("generate_batch_stage1: unexpected size of the lowpass mel spectrogram");
+      }
 
-      auto input = _get_input(batch, intermediate->gen);
+      // The original draws the noise for the (unused) latent of the input first, and then this one from a generator of the
+      // same seed (the freshly seeded global one): the same numbers. Only the first draw of ours is this noise.
+      std::vector<float> noise(latent_size);
+      intermediate->rng.randn(noise.data(), latent_size);
 
-      intermediate->input_z = input.first;
-      intermediate->input_c = input.second;
+      // c = VAEFeatureExtract(lowpass_mel): the VAE encoder (the same weights as the first stage's) and a sample
+      intermediate->c = _first_stage_encoder->encode_sample(batch.lowpass_mel.data(), noise.data());
 
       return intermediate;
    }
 
-   std::shared_ptr< DDPMLatentDiffusion::DDPMLatentDiffusionIntermediate > DDPMLatentDiffusion::generate_batch_stage2(std::shared_ptr< DDPMLatentDiffusion::DDPMLatentDiffusionIntermediate > intermediate,
+   std::shared_ptr< DDPMLatentDiffusion::DDPMLatentDiffusionIntermediate > DDPMLatentDiffusion::generate_batch_stage2(
+      std::shared_ptr< DDPMLatentDiffusion::DDPMLatentDiffusionIntermediate > intermediate,
       int64_t ddim_steps, double unconditional_guidance_scale,
       std::optional< CallbackParams > callback_params)
    {
-
       if (!intermediate)
       {
          throw std::runtime_error("generate_batch_stage2: intermediate is null.");
       }
 
-      if (!intermediate->input_c.defined())
+      if (intermediate->c.empty())
       {
          throw std::runtime_error("generate_batch_stage2: C is not defined. make sure stage 1 was run.");
       }
 
-      if (!intermediate->input_z.defined())
-      {
-         throw std::runtime_error("generate_batch_stage2: Z is not defined. make sure stage 1 was run.");
-      }
-
-      auto z = intermediate->input_z;
-      auto c = intermediate->input_c;
-
-      std::optional< torch::Tensor > unconditional_cond;
-      if (unconditional_guidance_scale != 1.0)
-      {
-         // In the python version, this is created inside VAEFeatureExtract, using:
-         // self.unconditional_cond = -11.4981 + vae_embed[0].clone() * 0.0.
-         unconditional_cond = torch::full(c.sizes(), -11.4981);
-      }
-
-      intermediate->samples = _sampler->sample(ddim_steps, c, unconditional_guidance_scale, intermediate->gen, unconditional_cond, callback_params);
+      intermediate->samples = _sampler->sample(ddim_steps, intermediate->c, unconditional_guidance_scale, intermediate->rng,
+         _first_stage_encoder->latent_size(), callback_params);
 
       // this can happen if user cancelled..
-      if (!intermediate->samples.defined())
+      if (intermediate->samples.empty())
       {
          return {};
       }
@@ -310,175 +146,166 @@ namespace ov_audiosr
       return intermediate;
    }
 
-   torch::Tensor DDPMLatentDiffusion::generate_batch_stage3(std::shared_ptr< DDPMLatentDiffusion::DDPMLatentDiffusionIntermediate > intermediate,
-      Batch& batch)
+   void DDPMLatentDiffusion::apply_model(const float* x_noisy, int64_t t, const float* cond, float* out)
+   {
+      ov::Tensor x_noisy_ov = _ddpm_infer.get_tensor("x_noisy");
+      ov::Tensor cond_ov = _ddpm_infer.get_tensor("cond");
+      std::memcpy(x_noisy_ov.data<float>(), x_noisy, x_noisy_ov.get_byte_size());
+      std::memcpy(cond_ov.data<float>(), cond, cond_ov.get_byte_size());
+      _ddpm_infer.get_tensor("t").data<int64_t>()[0] = t;
+
+      _ddpm_infer.infer();
+
+      const ov::Tensor x_recon = _ddpm_infer.get_output_tensor();
+      std::memcpy(out, x_recon.data<float>(), x_recon.get_byte_size());
+   }
+
+   namespace
+   {
+      // postprocessing(): the low resolution part of the output (up to the cutoff of the input's spectrum, and with the
+      // energy of the output there matched to the input's) is replaced with the input's.
+      std::vector<float> postprocessing(const std::vector<float>& out, const std::vector<float>& x)
+      {
+         const size_t length = out.size();
+         ov_dsp::Stft stft(PP_N_FFT, PP_HOP, ov_dsp::hann_window(PP_N_FFT), false, ov_dsp::default_threads(), true, true);
+         const size_t bins = stft.bins();
+         const size_t frames_x = stft.frames_for(x.size());
+         const size_t frames_out = stft.frames_for(length);
+         if (frames_x != frames_out)
+         {
+            throw std::runtime_error("postprocessing: the output and the input have different numbers of frames");
+         }
+
+         std::vector<std::complex<float>> stft_gt(bins * frames_x), stft_out(bins * frames_out);
+         stft.forward(x.data(), 1, x.size(), x.size(), stft_gt.data(), bins * frames_x);
+         stft.forward(out.data(), 1, length, length, stft_out.data(), bins * frames_out);
+
+         // _get_cutoff_index_np(x): the energy of the input's spectrum, summed over time and accumulated over frequency
+         std::vector<double> energy(bins);
+         double accumulated = 0.0;
+         for (size_t k = 0; k < bins; ++k)
+         {
+            double sum = 0.0;
+            for (size_t t = 0; t < frames_x; ++t)
+            {
+               sum += std::abs(stft_gt[k * frames_x + t]);
+            }
+            accumulated += sum;
+            energy[k] = accumulated;
+         }
+         const size_t cutoff = static_cast<size_t>(find_cutoff(energy, 0.985));
+
+         // energy_ratio, limited to 0.8 .. 1.2
+         double energy_gt = 0.0, energy_out = 0.0;
+         for (size_t t = 0; t < frames_x; ++t)
+         {
+            energy_gt += std::abs(stft_gt[cutoff * frames_x + t]);
+            energy_out += std::abs(stft_out[cutoff * frames_out + t]);
+         }
+         const double energy_ratio = std::min(std::max(energy_gt / energy_out, 0.8), 1.2);
+
+         for (size_t k = 0; k < cutoff; ++k)
+         {
+            for (size_t t = 0; t < frames_out; ++t)
+            {
+               stft_out[k * frames_out + t] = stft_gt[k * frames_x + t] / static_cast<float>(energy_ratio);
+            }
+         }
+
+         std::vector<float> renewed(length);
+         stft.inverse(stft_out.data(), 1, frames_out, bins * frames_out, length, renewed.data(), length);
+         return renewed;
+      }
+   }
+
+   std::vector<float> DDPMLatentDiffusion::generate_batch_stage3(std::shared_ptr< DDPMLatentDiffusionIntermediate > intermediate,
+      const Batch& batch)
    {
       if (!intermediate)
       {
          throw std::runtime_error("generate_batch_stage3: intermediate is null.");
       }
 
-      if (!intermediate->samples.defined())
+      if (intermediate->samples.empty())
       {
          throw std::runtime_error("generate_batch_stage3: samples is not defined. make sure stage 2 was run.");
       }
 
-      auto samples = intermediate->samples;
+      // decode_first_stage: z / scale_factor, through the VAE's decoder: the mel spectrogram [T][256]
+      const size_t frames = static_cast<size_t>(batch.target_frame);
+      std::vector<float> z(intermediate->samples.size());
+      const float inverse_scale = 1.f / _scale_factor;
+      for (size_t i = 0; i < z.size(); ++i)
+      {
+         z[i] = inverse_scale * intermediate->samples[i];
+      }
+      const ov::Tensor decoded = _first_stage_encoder->decode(z.data());
+      if (decoded.get_size() != frames * MEL_BINS)
+      {
+         throw std::runtime_error("generate_batch_stage3: unexpected size of the decoded mel spectrogram");
+      }
+      std::vector<float> mel(decoded.data<float>(), decoded.data<float>() + frames * MEL_BINS);
 
-      auto mel = _decode_first_stage(samples);
+      // mel_replace_ops: the mel bins below the cutoff of the input's spectrum are the input's
+      {
+         std::vector<double> energy(MEL_BINS, 0.0);
+         for (size_t t = 0; t < frames; ++t)
+         {
+            for (size_t m = 0; m < MEL_BINS; ++m)
+            {
+               energy[m] += std::exp(batch.lowpass_mel[t * MEL_BINS + m]);
+            }
+         }
+         for (size_t m = 1; m < MEL_BINS; ++m)
+         {
+            energy[m] += energy[m - 1];
+         }
+         const size_t cutoff_melbin = static_cast<size_t>(find_cutoff(energy, 0.985));
+         for (size_t t = 0; t < frames; ++t)
+         {
+            std::copy(batch.lowpass_mel.begin() + t * MEL_BINS, batch.lowpass_mel.begin() + t * MEL_BINS + cutoff_melbin,
+               mel.begin() + t * MEL_BINS);
+         }
+      }
 
-      mel = _mel_replace_ops(mel, batch.lowpass_mel);
-
-      //dump_tensor(mel, "mel_ov.raw");
-
-      auto waveform = _mel_spectrogram_to_waveform(mel);
-
-      //dump_tensor(waveform, "waveform_ov.raw");
+      // mel_spectrogram_to_waveform: the vocoder takes [1, 256, T]
+      ov::Tensor vocoder_input = _vocoder_infer.get_input_tensor();
+      if (vocoder_input.get_size() != frames * MEL_BINS)
+      {
+         throw std::runtime_error("generate_batch_stage3: unexpected size of the vocoder's input");
+      }
+      float* in = vocoder_input.data<float>();
+      for (size_t t = 0; t < frames; ++t)
+      {
+         for (size_t m = 0; m < MEL_BINS; ++m)
+         {
+            in[m * frames + t] = mel[t * MEL_BINS + m];
+         }
+      }
+      _vocoder_infer.infer();
+      const ov::Tensor vocoded = _vocoder_infer.get_output_tensor();
+      std::vector<float> waveform(vocoded.data<float>(), vocoded.data<float>() + vocoded.get_size());
 
       waveform = postprocessing(waveform, batch.waveform_lowpass);
 
-      //dump_tensor(waveform, "waveform_pp_ov.raw");
-
-      //auto max_amp = torch::max(torch::abs(waveform), -1);
-
-      // Get the maximum amplitude along the last axis
-      auto max_amp_ret = torch::max(torch::abs(waveform), /*dim=*/-1, /*keepdim=*/true);
-      torch::Tensor max_amp = std::get<0>(max_amp_ret);
-
-      // Normalize waveform by maximum amplitude, scale by 0.5
-      waveform = 0.5 * waveform / max_amp;
-
-      // Compute the mean amplitude along the last axis and keep dimensions
-      torch::Tensor mean_amp = torch::mean(waveform, /*dim=*/-1, /*keepdim=*/true);
-
-      // Subtract mean amplitude from waveform
-      waveform = waveform - mean_amp;
-
-      //dump_tensor(waveform, "waveform_ret_ov.raw");
+      // normalize by the maximum amplitude (to 0.5), and remove the mean
+      float max_amp = 0.f;
+      for (float v : waveform)
+      {
+         max_amp = std::max(max_amp, std::abs(v));
+      }
+      double sum = 0.0;
+      for (auto& v : waveform)
+      {
+         v = 0.5f * v / max_amp;
+         sum += v;
+      }
+      const float mean_amp = static_cast<float>(sum / static_cast<double>(waveform.size()));
+      for (auto& v : waveform)
+      {
+         v -= mean_amp;
+      }
 
       return waveform;
    }
-
-   torch::Tensor DDPMLatentDiffusion::generate_batch(Batch& batch, int64_t seed,
-      int64_t ddim_steps, double unconditional_guidance_scale,
-      std::optional< CallbackParams > callback_params)
-   {
-      auto intermediate = generate_batch_stage1(batch, seed);
-
-      intermediate = generate_batch_stage2(intermediate, ddim_steps, unconditional_guidance_scale, callback_params);
-
-      return generate_batch_stage3(intermediate, batch);
-   }
-
-
-   torch::Tensor DDPMLatentDiffusion::_get_first_stage_encoding(torch::Tensor x, torch::Generator& gen)
-   {
-      auto encoder_posterior = _first_stage_encoder->encode(x);
-      auto z = encoder_posterior->sample(gen);
-
-      return _scale_factor * z;
-   }
-
-   torch::Tensor DDPMLatentDiffusion::_decode_first_stage(torch::Tensor z)
-   {
-      z = 1.f / _scale_factor * z;
-      auto decoding = _first_stage_encoder->decode(z);
-
-      return decoding;
-   }
-
-   torch::Tensor DDPMLatentDiffusion::apply_model(torch::Tensor x_noisy, int64_t t, torch::Tensor cond)
-   {
-      //std::cout << "apply_model called!" << std::endl;
-
-      //std::cout << "x_noisy_shape = " << x_noisy.sizes() << std::endl;
-      //std::cout << "cond = " << cond.sizes() << std::endl;
-
-      x_noisy = x_noisy.contiguous();
-      cond = cond.contiguous();
-
-      //dump_tensor(x_noisy, "x_noisy_ov.raw");
-      //dump_tensor(cond, "cond_ov.raw");
-
-      auto x_noisy_ov = wrap_torch_tensor_as_ov(x_noisy);
-      auto cond_ov = wrap_torch_tensor_as_ov(cond);
-
-      _ddpm_infer.set_tensor("x_noisy", x_noisy_ov);
-      _ddpm_infer.set_tensor("cond", cond_ov);
-
-      auto t_ov = _ddpm_infer.get_tensor("t");
-      int64_t* pT = t_ov.data<int64_t>();
-      *pT = t;
-
-      _ddpm_infer.infer();
-
-      auto x_recon_ov = _ddpm_infer.get_output_tensor();
-      auto x_recon = wrap_ov_tensor_as_torch(x_recon_ov).clone();
-
-      //dump_tensor(x_recon, "x_recon_ov.raw");
-
-      return x_recon;
-   }
-
-   // Helper function to find the cutoff
-   static int64_t _find_cutoff(const torch::Tensor& x, double percentile = 0.95) {
-      double target_percentile_value = x[-1].item<double>() * percentile;
-
-      for (int64_t i = 1; i < x.size(0); ++i) {
-         if (x[-i].item<double>() < target_percentile_value) {
-            return x.size(0) - i;
-         }
-      }
-      return 0;
-   }
-
-   // Main function to locate the cutoff frequency
-   static int64_t _locate_cutoff_freq(const torch::Tensor& stft, double percentile = 0.985) {
-      // Calculate the magnitude of the STFT
-      torch::Tensor magnitude = torch::abs(stft);
-
-      // Compute the energy (cumulative sum over the sum of magnitudes along dimension 0)
-      torch::Tensor energy = torch::cumsum(torch::sum(magnitude, /*dim=*/0), /*dim=*/0);
-
-      // Call the helper function to find the cutoff
-      return _find_cutoff(energy, percentile);
-   }
-
-   torch::Tensor DDPMLatentDiffusion::_mel_replace_ops(torch::Tensor samples, torch::Tensor input)
-   {
-      for (int64_t i = 0; i < samples.size(0); ++i) {
-         // Compute the cutoff melbin using the locate cutoff function
-         int64_t cutoff_melbin = _locate_cutoff_freq(torch::exp(input[i]));
-
-         // Replace the values in 'samples' up to the cutoff_melbin
-         samples[i].index({ "...", torch::indexing::Slice(torch::indexing::None, cutoff_melbin) }) =
-            input[i].index({ "...", torch::indexing::Slice(torch::indexing::None, cutoff_melbin) });
-      }
-
-      return samples;
-   }
-
-   torch::Tensor DDPMLatentDiffusion::_mel_spectrogram_to_waveform(torch::Tensor mel)
-   {
-      if (mel.sizes().size() == 4)
-      {
-         mel = mel.squeeze(1);
-      }
-
-      mel = mel.permute({ 0, 2, 1 }).contiguous();
-
-      //dump_tensor(mel, "mel_input_ov.raw");
-
-      auto mel_ov = wrap_torch_tensor_as_ov(mel);
-
-      _vocoder_infer.set_input_tensor(mel_ov);
-
-      _vocoder_infer.infer();
-
-      auto waveform_ov = _vocoder_infer.get_output_tensor();
-
-      return wrap_ov_tensor_as_torch(waveform_ov).clone();
-   }
 }
-
-

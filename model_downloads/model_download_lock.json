@@ -661,16 +661,6 @@
           "size": 4134,
           "url": "https://huggingface.co/Intel/versatile_audio_super_resolution_openvino/resolve/b98a5a9e21ede61cd556cd04d425bf5bfd675328/quant_conv.xml?download=true"
         },
-        "vae_feature_extract.bin": {
-          "sha256": "9cb961e646544a8de08cddef328aabe222e7e701794bb37193cd651f522a188f",
-          "size": 180022744,
-          "url": "https://huggingface.co/Intel/versatile_audio_super_resolution_openvino/resolve/b98a5a9e21ede61cd556cd04d425bf5bfd675328/vae_feature_extract.bin?download=true"
-        },
-        "vae_feature_extract.xml": {
-          "sha256": "307cd9825f64f72da24a5737df620b76443e5effbeaf34637ca1f7c1f6e60599",
-          "size": 296881,
-          "url": "https://huggingface.co/Intel/versatile_audio_super_resolution_openvino/resolve/b98a5a9e21ede61cd556cd04d425bf5bfd675328/vae_feature_extract.xml?download=true"
-        },
         "vocoder.bin": {
           "sha256": "33a9c6375fe33bc652f8e22d4fc0b5317351f9acdaa7121bf92c9b1e594fdd8f",
           "size": 380563784,

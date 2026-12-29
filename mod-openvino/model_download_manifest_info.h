@@ -560,8 +560,6 @@ inline constexpr ModelFileInfo kFiles_super_resolution_common[] = {
    { "post_quant_conv.xml", "35437f666d07fda6c61c4d226111e26b99d58801aa3b7a7a941e9e414c8b862b", 4127ULL },
    { "quant_conv.bin", "5a10eb725d47b58dd4edf72284681c78edcd56c83386e2665d3f7dcdf22ff96f", 2112ULL },
    { "quant_conv.xml", "9a481b5cb353c050da3377bc709a9f939d41533221810a1ee23eea474f2a93c4", 4134ULL },
-   { "vae_feature_extract.bin", "9cb961e646544a8de08cddef328aabe222e7e701794bb37193cd651f522a188f", 180022744ULL },
-   { "vae_feature_extract.xml", "307cd9825f64f72da24a5737df620b76443e5effbeaf34637ca1f7c1f6e60599", 296881ULL },
    { "vocoder.xml", "387b3a16868146e78d321eb58abfcaa2ec4ecac80ab1f1196a00260b94b99e67", 592981ULL },
    { "vocoder.bin", "33a9c6375fe33bc652f8e22d4fc0b5317351f9acdaa7121bf92c9b1e594fdd8f", 380563784ULL },
 };

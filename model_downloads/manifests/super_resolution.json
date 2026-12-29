@@ -15,8 +15,6 @@
       "post_quant_conv.xml",
       "quant_conv.bin",
       "quant_conv.xml",
-      "vae_feature_extract.bin",
-      "vae_feature_extract.xml",
       "vocoder.xml",
       "vocoder.bin"
     ],

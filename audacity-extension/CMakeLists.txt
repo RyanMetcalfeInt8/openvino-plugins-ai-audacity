@@ -3,7 +3,6 @@
 
 find_package(OpenVINO REQUIRED COMPONENTS Runtime)
 find_package(OpenVINOGenAI REQUIRED)
-find_package(Torch REQUIRED)
 
 add_library(openvino MODULE
     native/audio.cpp
@@ -44,6 +43,7 @@ add_library(openvino MODULE
     ../mod-openvino/noise_suppression/deepfilternet/dfnet_model.cpp
     ../mod-openvino/noise_suppression/deepfilternet/dfnet_model.h
     ../mod-openvino/dsp/fft.h
+    ../mod-openvino/dsp/iir.h
     ../mod-openvino/dsp/stft.h
     ../mod-openvino/demix/demix.cpp
     ../mod-openvino/demix/demix.h
@@ -64,7 +64,6 @@ add_library(openvino MODULE
     ../mod-openvino/audio_sr/ddim_sampler.h
     ../mod-openvino/audio_sr/ddpm_latent_diffusion.cpp
     ../mod-openvino/audio_sr/ddpm_latent_diffusion.h
-    ../mod-openvino/audio_sr/distributions.h
 )
 
 # HTTP backend. WinHTTP on Windows; a libcurl backend (http_curl.cpp) can be added for Linux and macOS behind
@@ -83,9 +82,8 @@ if(OPENVINO_GENAI_ENABLE_VAD)
 endif()
 
 target_compile_features(openvino PRIVATE cxx_std_17)
-target_compile_options(openvino PRIVATE ${TORCH_CXX_FLAGS})
 target_include_directories(openvino PRIVATE ../mod-openvino)
-target_link_libraries(openvino PRIVATE openvino::runtime openvino::genai ${TORCH_LIBRARIES})
+target_link_libraries(openvino PRIVATE openvino::runtime openvino::genai)
 set_target_properties(openvino PROPERTIES
     PREFIX ""
     OUTPUT_NAME "openvino_ai_effects")
@@ -122,13 +120,7 @@ else()
 endif()
 set(_dependency_dirs
     "$<TARGET_FILE_DIR:openvino::runtime>"
-    "${_tbb_runtime_dir}"
-    "${TORCH_INSTALL_PREFIX}/lib")
-find_library(_openmp_runtime NAMES omp libomp)
-if(_openmp_runtime)
-    get_filename_component(_openmp_dir "${_openmp_runtime}" DIRECTORY)
-    list(APPEND _dependency_dirs "${_openmp_dir}")
-endif()
+    "${_tbb_runtime_dir}")
 set(_system_runtime_excludes
     "^/System/Library/"
     "^/usr/lib/"
@@ -164,9 +156,6 @@ install(DIRECTORY "${_tbb_runtime_dir}/"
         PATTERN "*tbb*.dll"
         PATTERN "*tbb*.dylib"
         PATTERN "*tbb*.so*")
-if(_openmp_runtime)
-    install(FILES "${_openmp_runtime}" DESTINATION "${_extension_native_dir}")
-endif()
 
 set(_extension_package "${CMAKE_BINARY_DIR}/openvino-ai-effects-${PROJECT_VERSION}.mext")
 add_custom_target(package_mext
@@ -180,7 +169,7 @@ add_custom_target(package_mext
     VERBATIM)
 
 # ov_bench: runs the effects from the command line (no Audacity needed). It only loads the native library at run time,
-# so it has no OpenVINO/Torch dependency of its own. Not part of the extension package.
+# so it has no OpenVINO dependency of its own. Not part of the extension package.
 add_executable(ov_bench tools/ov_bench/ov_bench.cpp)
 target_compile_features(ov_bench PRIVATE cxx_std_17)
 target_include_directories(ov_bench PRIVATE native)

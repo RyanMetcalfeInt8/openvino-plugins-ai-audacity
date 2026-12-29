@@ -1,12 +1,51 @@
 
 #include "audio_sr.h"
 #include "ddpm_latent_diffusion.h"
+#include "ddim_sampler.h"
+
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <fstream>
+
+#include <dsp/iir.h>
+#include <dsp/stft.h>
 
 namespace ov_audiosr
 {
+   namespace
+   {
+      constexpr size_t MEL_BINS = 256;
+      constexpr size_t STFT_BINS = 1025;       // n_fft / 2 + 1; the model's features keep the lowest 1024
+      constexpr size_t FILTER_LENGTH = 2048;
+      constexpr size_t HOP_LENGTH = 480;
+      constexpr size_t MEL_PADDING = (FILTER_LENGTH - HOP_LENGTH) / 2;
+      constexpr double SAMPLING_RATE = 48000.0;
+      constexpr int LOWPASS_ORDER = 8;
+
+      std::vector<float> read_floats(const std::string& filename, size_t count)
+      {
+#ifdef WIN32
+         std::ifstream rf(ToWString(filename), std::ios::binary);
+#else
+         std::ifstream rf(filename, std::ios::binary);
+#endif
+         if (!rf.is_open())
+         {
+            throw std::runtime_error("Unable to open: " + filename);
+         }
+         std::vector<float> data(count);
+         rf.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(count * sizeof(float)));
+         if (static_cast<size_t>(rf.gcount()) != count * sizeof(float))
+         {
+            throw std::runtime_error("Unexpected size of: " + filename);
+         }
+         return data;
+      }
+   }
+
    AudioSR::AudioSR(std::string model_folder,
       std::string first_stage_encoder_device,
-      std::string vae_feature_extract_device,
       std::string ddpm__device,
       std::string vocoder_device,
       AudioSRModel model_selection,
@@ -23,12 +62,11 @@ namespace ov_audiosr
       // mel = librosa_mel_fn(sr=sampling_rate, n_fft=filter_length, n_mels=n_mel, fmin=mel_fmin, fmax=mel_fmax)
       // Since this is a constant, rather than porting all of the librosa logic needed to compute it, we dumped
       // it to disk as 'mel_24000_cpu.raw', and read it back in here.
-      _mel_basis = read_tensor(FullPath(model_folder, "mel_24000_cpu.raw"), { 256, 1025 });
+      _mel_basis = read_floats(FullPath(model_folder, "mel_24000_cpu.raw"), MEL_BINS * STFT_BINS);
 
       _audio_sr_config = std::make_shared< AudioSR_Config >();
       _audio_sr_config->model_folder = model_folder;
       _audio_sr_config->first_stage_encoder_device = first_stage_encoder_device;
-      _audio_sr_config->vae_feature_extract_device = vae_feature_extract_device;
       _audio_sr_config->ddpm__device = ddpm__device;
       _audio_sr_config->vocoder_device = vocoder_device;
       _audio_sr_config->model_selection = model_selection;
@@ -62,178 +100,145 @@ namespace ov_audiosr
       _ddpm_latent_diffusion->set_config(config);
    }
 
-   static inline torch::Tensor pad_wav(torch::Tensor waveform, int64_t target_length) {
-      int64_t waveform_length = waveform.size(-1);
+   size_t AudioSR::step_count(int ddim_steps)
+   {
+      return DDIMSampler::step_count(ddim_steps);
+   }
 
-      if (waveform_length == target_length) {
-         return waveform;
+   // mel_spectrogram_train + wav_feature_extraction of AudioSR: reflect padding, an STFT without centering (n_fft 2048,
+   // hop 480, Hann), the magnitudes through the mel filter bank, log(max(x, 1e-5)). The frames are cut or zero padded to
+   // target_frame, and transposed to [frame][mel bin].
+   std::vector<float> AudioSR::_mel_features(const float* waveform, size_t n, int64_t target_frame, std::vector<double>* bin_energy,
+      bool want_mel)
+   {
+      std::vector<float> padded(n + 2 * MEL_PADDING);
+      std::copy(waveform, waveform + n, padded.begin() + MEL_PADDING);
+      for (size_t i = 0; i < MEL_PADDING; ++i)
+      {
+         padded[i] = waveform[MEL_PADDING - i];
+         padded[MEL_PADDING + n + i] = waveform[n - 2 - i];
       }
 
-      torch::Tensor temp_wav = torch::zeros({ 1, target_length }, torch::kFloat32);
-      temp_wav.index({ 0, torch::indexing::Slice(0, waveform_length) }) = waveform.squeeze(0);
+      ov_dsp::Stft stft(FILTER_LENGTH, HOP_LENGTH, ov_dsp::hann_window(FILTER_LENGTH), false, ov_dsp::default_threads(), false);
+      const size_t frames = stft.frames_for(padded.size());
+      std::vector<std::complex<float>> spec(STFT_BINS * frames);
+      stft.forward(padded.data(), 1, padded.size(), padded.size(), spec.data(), STFT_BINS * frames);
 
-      return temp_wav;
-   }
+      const size_t used = std::min<size_t>(frames, static_cast<size_t>(target_frame));
 
-   static inline torch::Tensor dynamic_range_compression_torch(torch::Tensor x, float C = 1.0, float clip_val = 1e-5)
-   {
-      torch::Tensor clamped_x = torch::clamp(x, clip_val, std::numeric_limits<float>::max());
-      return torch::log(clamped_x * C);
-   }
-
-   static inline torch::Tensor spectral_normalize_torch(torch::Tensor magnitudes)
-   {
-      auto output = dynamic_range_compression_torch(magnitudes);
-      return output;
-   }
-
-   std::pair< torch::Tensor, torch::Tensor> AudioSR::_mel_spectrogram_train(torch::Tensor y)
-   {
-      const int64_t filter_length = 2048;
-      const int64_t hop_length = 480;
-      const int64_t win_length = 2048;
-
-      auto mel_basis = _mel_basis;
-
-      auto hann_window = torch::hann_window(win_length);
-
-      y = torch::nn::functional::pad(
-         y.unsqueeze(1), // Unsqueeze along dim 1
-         torch::nn::functional::PadFuncOptions({ (filter_length - hop_length) / 2, (filter_length - hop_length) / 2 }).mode(torch::kReflect)
-      ).squeeze(1);
-
-      auto stft_spec = torch::stft(y, filter_length, hop_length, win_length, hann_window, false, "reflect", false, true, true);
-
-      stft_spec = torch::abs(stft_spec);
-
-      auto mel = spectral_normalize_torch(torch::matmul(mel_basis, stft_spec));
-
-      return { mel.index({0}), stft_spec.index({0}) };
-   }
-
-   torch::Tensor pad_spec(torch::Tensor log_mel_spec, int64_t target_frame) {
-      // Get the number of frames in the input tensor (assuming it's 2D: [n_frames, n_features])
-      int64_t n_frames = log_mel_spec.size(0);
-      int64_t p = target_frame - n_frames;
-
-      // Cut and pad
-      if (p > 0) {
-         // ZeroPad2d equivalent: (0, 0, 0, p) means pad last dimension with 0 and frame dimension with 'p'
-         log_mel_spec = torch::constant_pad_nd(log_mel_spec, { 0, 0, 0, p }, 0);  // Pad with 0
-      }
-      else if (p < 0) {
-         // Slice the tensor to retain only the first `target_frame` frames
-         log_mel_spec = log_mel_spec.slice(0, 0, target_frame);  // Slice along the first dimension
-      }
-
-      // Check if the last dimension's size is odd and remove the last column if true
-      if (log_mel_spec.size(-1) % 2 != 0) {
-         log_mel_spec = log_mel_spec.slice(-1, 0, log_mel_spec.size(-1) - 1);  // Slice off the last column
-      }
-
-      return log_mel_spec;
-   }
-
-   std::pair<torch::Tensor, torch::Tensor> AudioSR::_wav_feature_extraction(torch::Tensor waveform, int64_t target_frame)
-   {
-      auto mel_spectrogram_train_ret = _mel_spectrogram_train(waveform);
-
-      auto log_mel_spec = mel_spectrogram_train_ret.first;
-      auto stft = mel_spectrogram_train_ret.second;
-
-      log_mel_spec = log_mel_spec.t();
-      stft = stft.t();
-
-      log_mel_spec = pad_spec(log_mel_spec, target_frame);
-      stft = pad_spec(stft, target_frame);
-
-      return { log_mel_spec, stft };
-   }
-
-   // Helper function equivalent to _find_cutoff
-   int64_t find_cutoff(const torch::Tensor& x, double percentile = 0.95) {
-      // Calculate the percentile value
-      auto percentile_value = x[-1].item<double>() * percentile;
-
-      // Find the cutoff point
-      for (int64_t i = 1; i < x.size(0); i++) {
-         if (x[-i].item<double>() < percentile_value) {
-            std::cout << "find_cutoff returning " << x.size(0) - i << std::endl;
-            return x.size(0) - i;
+      // magnitudes, [bin][frame]
+      std::vector<float> magnitude(STFT_BINS * used);
+      for (size_t k = 0; k < STFT_BINS; ++k)
+      {
+         for (size_t t = 0; t < used; ++t)
+         {
+            magnitude[k * used + t] = std::abs(spec[k * frames + t]);
          }
       }
 
-      return 0;
+      if (bin_energy)
+      {
+         bin_energy->assign(STFT_BINS - 1, 0.0); // the odd last bin is dropped (pad_spec)
+         for (size_t k = 0; k + 1 < STFT_BINS; ++k)
+         {
+            double sum = 0.0;
+            for (size_t t = 0; t < used; ++t)
+            {
+               sum += magnitude[k * used + t];
+            }
+            (*bin_energy)[k] = sum;
+         }
+      }
+
+      std::vector<float> mel;
+      if (want_mel)
+      {
+         mel.assign(static_cast<size_t>(target_frame) * MEL_BINS, 0.f);
+         for (size_t m = 0; m < MEL_BINS; ++m)
+         {
+            const float* weights = _mel_basis.data() + m * STFT_BINS;
+            size_t first = 0, last = STFT_BINS;
+            while (first < last && weights[first] == 0.f) ++first;
+            while (last > first && weights[last - 1] == 0.f) --last;
+            for (size_t t = 0; t < used; ++t)
+            {
+               float sum = 0.f;
+               for (size_t k = first; k < last; ++k)
+               {
+                  sum += weights[k] * magnitude[k * used + t];
+               }
+               mel[t * MEL_BINS + m] = std::log(std::max(sum, 1e-5f));
+            }
+         }
+      }
+      return mel;
    }
 
-   // Main function equivalent to _locate_cutoff_freq
-   int64_t locate_cutoff_freq(const torch::Tensor& stft, double percentile = 0.97) {
-      // Compute the magnitude of the STFT
-      torch::Tensor magnitude = torch::abs(stft);
-
-      // Compute the energy along the frequency dimension (dim=0 in this case)
-      torch::Tensor energy = torch::cumsum(torch::sum(magnitude, /*dim=*/0), /*dim=*/0);
-
-      // Call the helper function to find the cutoff
-      return find_cutoff(energy, percentile);
-   }
-
-   void AudioSR::normalize_and_pad(float* pSamples, size_t num_samples, Batch& batch)
+   Batch AudioSR::normalize_and_pad(const float* pSamples, size_t num_samples)
    {
       if (!pSamples)
       {
          throw std::runtime_error("pSamples is NULL");
       }
 
-      if (num_samples > nchunk_samples())
+      if (num_samples == 0 || num_samples > nchunk_samples())
       {
-         throw std::runtime_error("num_samples must be <= nchunk_samples");
+         throw std::runtime_error("num_samples must be > 0 and <= nchunk_samples");
       }
 
-      //normalize it.
-      auto waveform = torch::from_blob((void*)pSamples, { static_cast<long>(num_samples) }, torch::kFloat);
-      waveform = waveform - waveform.mean();
-      waveform = waveform / (waveform.abs().max().item<float>() + 1e-8);
-      waveform = waveform * 0.5f;
-
-      auto input_wav_tensor = waveform.unsqueeze(0);
-
-      int64_t n_padded_samples = nchunk_samples();
-
-      if (input_wav_tensor.size(-1) != n_padded_samples)
+      //normalize it: remove the mean, set the peak to 0.5, and zero pad to the chunk size.
+      std::vector<float> waveform(nchunk_samples(), 0.f);
       {
-         int64_t padded_length = ((input_wav_tensor.size(-1) / n_padded_samples) + 1) * n_padded_samples;
-
-         input_wav_tensor = pad_wav(input_wav_tensor, padded_length);
+         double sum = 0.0;
+         for (size_t i = 0; i < num_samples; ++i)
+         {
+            sum += pSamples[i];
+         }
+         const float mean = static_cast<float>(sum / static_cast<double>(num_samples));
+         float peak = 0.f;
+         for (size_t i = 0; i < num_samples; ++i)
+         {
+            waveform[i] = pSamples[i] - mean;
+            peak = std::max(peak, std::abs(waveform[i]));
+         }
+         const float divisor = peak + 1e-8f;
+         for (size_t i = 0; i < num_samples; ++i)
+         {
+            waveform[i] = waveform[i] / divisor * 0.5f;
+         }
       }
 
-      double pad_duration = input_wav_tensor.size(-1) / 48000.0;
-      int64_t target_frame = (int64_t)(pad_duration * 100);
+      Batch batch;
+      batch.target_frame = static_cast<int64_t>(nchunk_samples() / HOP_LENGTH); // 100 frames per second
 
-      input_wav_tensor = input_wav_tensor.contiguous();
+      // the spectrum's cutoff: where the cumulative energy over frequency (of the magnitude summed over time) reaches
+      // 98.5 % (_locate_cutoff_freq)
+      std::vector<double> energy;
+      _mel_features(waveform.data(), waveform.size(), batch.target_frame, &energy, false);
+      for (size_t k = 1; k < energy.size(); ++k)
+      {
+         energy[k] += energy[k - 1];
+      }
+      batch.cutoff_freq = (static_cast<double>(find_cutoff(energy, 0.985)) / 1024.0) * 24000.0;
 
-      auto wav_feature_extraction_ret = _wav_feature_extraction(input_wav_tensor, target_frame);
-      auto log_mel_spec = wav_feature_extraction_ret.first;
-      auto stft = wav_feature_extraction_ret.second;
-
-      batch.target_frame = target_frame;
-      batch.waveform = input_wav_tensor.unsqueeze(0);
-      batch.sampling_rate = 48000;
-      batch.duration = pad_duration;
-      batch.stft = stft;
-      batch.log_mel_spec = log_mel_spec.unsqueeze(0);
-
-      batch.cutoff_freq = (locate_cutoff_freq(batch.stft, 0.985) / 1024.0) * 24000.0;
-
-      // If the audio is almost empty.Give up processing
+      // If the audio is almost empty. Give up processing
       if (batch.cutoff_freq < 1000.0)
          batch.cutoff_freq = 24000.0;
 
-      batch.stft = batch.stft.unsqueeze(0);
+      // the lowpass filtered signal that the models are conditioned on
+      {
+         const std::vector<double> input(waveform.begin(), waveform.end());
+         const auto filtered = ov_dsp::audiosr_lowpass(input, static_cast<int64_t>(batch.cutoff_freq), SAMPLING_RATE, LOWPASS_ORDER);
+         batch.waveform_lowpass.assign(filtered.begin(), filtered.end());
+         batch.waveform_lowpass.resize(waveform.size(), 0.f);
+      }
+
+      batch.lowpass_mel = _mel_features(batch.waveform_lowpass.data(), batch.waveform_lowpass.size(), batch.target_frame, nullptr, true);
+      return batch;
    }
 
 
-   torch::Tensor AudioSR::run_audio_sr(Batch& batch,
+   std::vector<float> AudioSR::run_audio_sr(const Batch& batch,
       double unconditional_guidance_scale,
       int ddim_steps,
       int64_t seed,
@@ -243,6 +248,10 @@ namespace ov_audiosr
       auto intermediate = run_audio_sr_stage1(batch, seed);
 
       intermediate = run_audio_sr_stage2(intermediate, unconditional_guidance_scale, ddim_steps, seed, callback_params);
+      if (!intermediate)
+      {
+         return {};
+      }
 
       return run_audio_sr_stage3(intermediate, batch);
    }
@@ -252,14 +261,9 @@ namespace ov_audiosr
       std::shared_ptr< DDPMLatentDiffusion::DDPMLatentDiffusionIntermediate > intermediate;
    };
 
-   std::shared_ptr< AudioSR::AudioSRIntermediate > AudioSR::run_audio_sr_stage1(Batch& batch, int64_t seed)
+   std::shared_ptr< AudioSR::AudioSRIntermediate > AudioSR::run_audio_sr_stage1(const Batch& batch, int64_t seed)
    {
       auto intermediate = std::make_shared< AudioSR::AudioSRIntermediate >();
-
-      auto lowpass_feature_extraction_ret = _wav_feature_extraction(batch.waveform_lowpass, batch.target_frame);
-
-      batch.lowpass_mel = lowpass_feature_extraction_ret.first.unsqueeze(0);
-      batch.waveform_lowpass = batch.waveform_lowpass.unsqueeze(0);
 
       intermediate->intermediate = _ddpm_latent_diffusion->generate_batch_stage1(batch, seed);
 
@@ -269,7 +273,7 @@ namespace ov_audiosr
    std::shared_ptr< AudioSR::AudioSRIntermediate > AudioSR::run_audio_sr_stage2(std::shared_ptr< AudioSR::AudioSRIntermediate > intermediate,
       double unconditional_guidance_scale,
       int ddim_steps,
-      int64_t seed,
+      int64_t /*seed: used by stage 1; the random numbers go on from there*/,
       std::optional< CallbackParams > callback_params)
    {
       if (!intermediate)
@@ -292,7 +296,7 @@ namespace ov_audiosr
       return intermediate;
    }
 
-   torch::Tensor AudioSR::run_audio_sr_stage3(std::shared_ptr< AudioSR::AudioSRIntermediate > intermediate, Batch& batch)
+   std::vector<float> AudioSR::run_audio_sr_stage3(std::shared_ptr< AudioSR::AudioSRIntermediate > intermediate, const Batch& batch)
    {
       if (!intermediate)
       {

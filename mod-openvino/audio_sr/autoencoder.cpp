@@ -1,5 +1,7 @@
 #include "autoencoder.h"
-#include "distributions.h"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
 
 #define MODEL_FILE_EXT ".xml"
 
@@ -18,7 +20,6 @@ namespace ov_audiosr
          model->reshape({ 1,1,512,256 });
       }
 
-      logBasicModelInfo(model);
       auto compiledModel = core.compile_model(model, _config->first_stage_encoder_device);
       _encoder_infer = compiledModel.create_infer_request();
    }
@@ -35,7 +36,6 @@ namespace ov_audiosr
          model->reshape({ 1,32,64,32 });
       }
 
-      logBasicModelInfo(model);
       auto compiledModel = core.compile_model(model, _config->first_stage_encoder_device);
       _quant_conv_infer = compiledModel.create_infer_request();
 
@@ -55,7 +55,6 @@ namespace ov_audiosr
          model->reshape({ 1,16,64,32 });
       }
 
-      logBasicModelInfo(model);
       auto compiledModel = core.compile_model(model, _config->first_stage_encoder_device);
       _post_quant_conv = compiledModel.create_infer_request();
    }
@@ -75,7 +74,6 @@ namespace ov_audiosr
          model->reshape(port_to_shape);
       }
 
-      logBasicModelInfo(model);
       auto compiledModel = core.compile_model(model, _config->first_stage_encoder_device);
       _decoder_infer = compiledModel.create_infer_request();
 
@@ -93,6 +91,7 @@ namespace ov_audiosr
       _init_quant_conv();
       _init_post_quant_conv();
       _init_audiosr_decoder();
+      _latent_size = _post_quant_conv.get_input_tensor().get_size();
    }
 
 
@@ -114,35 +113,39 @@ namespace ov_audiosr
    }
 
 
-   std::shared_ptr< DiagonalGaussianDistribution > AutoEncoder::encode(torch::Tensor x)
+   std::vector<float> AutoEncoder::encode_sample(const float* x, const float* noise)
    {
-      auto x_ov_tensor = wrap_torch_tensor_as_ov(x);
-
-      //std::cout << "x_ov_tensor shape = " << x_ov_tensor.get_shape() << std::endl;
-
       //run encoder
-      _encoder_infer.set_tensor("x", x_ov_tensor);
+      ov::Tensor input = _encoder_infer.get_tensor("x");
+      std::memcpy(input.data<float>(), x, input.get_byte_size());
       _encoder_infer.infer();
 
       //run quant_conv
       _quant_conv_infer.infer();
 
-      auto moments_ov_tensor = _quant_conv_infer.get_tensor("moments");
+      // moments: [1, 32, T / 8, 32], the mean in the first 16 channels, the log of the variance in the other 16
+      const ov::Tensor moments = _quant_conv_infer.get_tensor("moments");
+      if (moments.get_size() != 2 * _latent_size)
+      {
+         throw std::runtime_error("AutoEncoder: unexpected size of the encoder's output");
+      }
+      const float* mean = moments.data<float>();
+      const float* logvar = mean + _latent_size;
 
-      //std::cout << "moments_ov_tensor shape = " << moments_ov_tensor.get_shape() << std::endl;
-
-      auto moments = wrap_ov_tensor_as_torch(moments_ov_tensor).clone();
-
-      //std::cout << "Saving moments_ov.raw, which has shape = " << moments.sizes() << std::endl;
-      //dump_tensor(moments, "moments_ov.raw");
-
-      return std::make_shared< DiagonalGaussianDistribution >(moments);
+      // DiagonalGaussianDistribution.sample: mean + std * noise, std = exp(0.5 * clamp(logvar, -30, 20))
+      std::vector<float> sample(_latent_size);
+      for (size_t i = 0; i < _latent_size; ++i)
+      {
+         const float lv = std::min(std::max(logvar[i], -30.f), 20.f);
+         sample[i] = mean[i] + std::exp(0.5f * lv) * noise[i];
+      }
+      return sample;
    }
 
-   torch::Tensor AutoEncoder::decode(torch::Tensor z)
+   ov::Tensor AutoEncoder::decode(const float* z)
    {
-      auto z_ov_tensor = wrap_torch_tensor_as_ov(z.contiguous());
-      _post_quant_conv.set_input_tensor(z_ov_tensor);
+      ov::Tensor input = _post_quant_conv.get_input_tensor();
+      std::memcpy(input.data<float>(), z, input.get_byte_size());
 
       //run post-quant
       _post_quant_conv.infer();
@@ -150,9 +153,7 @@ namespace ov_audiosr
       //run decode
       _decoder_infer.infer();
 
-      auto dec = wrap_ov_tensor_as_torch(_decoder_infer.get_output_tensor()).clone();
-
-      return dec;
+      return _decoder_infer.get_output_tensor();
    }
 
 }

@@ -6,17 +6,23 @@ namespace ov_audiosr
 {
    class DDPMLatentDiffusion;
 
+   // AudioSR's DDIM sampler (eta 1, v-parameterization, uniform time steps, cosine noise schedule), on plain float buffers.
    class DDIMSampler
    {
    public:
 
       DDIMSampler(DDPMLatentDiffusion* model);
 
-      torch::Tensor sample(int64_t ddim_num_steps,
-         torch::Tensor conditioning,
+      // The time steps a run with 'ddim_num_steps' uses (like the original, there can be one more than asked for).
+      static size_t step_count(int64_t ddim_num_steps);
+
+      // Starts from noise (drawn from 'rng') and returns the latent ([16][H][32], latent_size values), or an empty vector
+      // if the callback cancelled. 'conditioning' has latent_size values; the unconditional one is a constant.
+      std::vector<float> sample(int64_t ddim_num_steps,
+         const std::vector<float>& conditioning,
          double unconditional_guidance_scale,
-         torch::Generator& gen,
-         std::optional< torch::Tensor > unconditional_conditioning,
+         TorchRng& rng,
+         size_t latent_size,
          std::optional< CallbackParams > callback_params = {});
 
    private:
@@ -24,41 +30,18 @@ namespace ov_audiosr
       DDPMLatentDiffusion* _model;
 
       void _register_schedule();
-      void _make_schedule(int64_t ddim_num_steps, double ddim_eta = 0.0);
+      void _make_schedule(int64_t ddim_num_steps, double ddim_eta);
 
-      std::pair<torch::Tensor, torch::Tensor> _p_sample_ddim(torch::Tensor x, torch::Tensor c, int64_t t, int64_t index,
-         double unconditional_guidance_scale,
-         torch::Generator& gen,
-         std::optional< torch::Tensor > unconditional_conditioning,
-         std::optional< CallbackParams > callback_params = {});
+      static constexpr int64_t TIMESTEPS = 1000;
 
-      torch::Tensor _predict_eps_from_z_and_v(torch::Tensor x_t, torch::Tensor t, torch::Tensor v);
-      torch::Tensor _predict_start_from_z_and_v(torch::Tensor x_t, torch::Tensor t, torch::Tensor v);
+      // the model's schedule (float32 like the original's buffers)
+      std::vector<float> _alphas_cumprod;
+      std::vector<float> _sqrt_alphas_cumprod;
+      std::vector<float> _sqrt_one_minus_alphas_cumprod;
 
-
-      int64_t _num_timesteps;
-      int64_t _ddpm_num_timesteps;
-      double _linear_start;
-      double _linear_end;
-      torch::Tensor _betas;
-      torch::Tensor _alphas_cumprod;
-      torch::Tensor _alphas_cumprod_prev;
-      torch::Tensor _sqrt_alphas_cumprod;
-      torch::Tensor _sqrt_one_minus_alphas_cumprod;
-      torch::Tensor _log_one_minus_alphas_cumprod;
-      torch::Tensor _sqrt_recip_alphas_cumprod;
-      torch::Tensor _sqrt_recipm1_alphas_cumprod;
-      torch::Tensor _posterior_variance;
-      torch::Tensor _posterior_log_variance_clipped;
-      torch::Tensor _posterior_mean_coef1;
-      torch::Tensor _posterior_mean_coef2;
-
-      torch::Tensor _ddim_timesteps;
-
-      torch::Tensor _ddim_sigmas;
-      torch::Tensor _ddim_alphas;
-      torch::Tensor _ddim_alphas_prev;
-      torch::Tensor _ddim_sqrt_one_minus_alphas;
-      torch::Tensor _ddim_sigmas_for_original_num_steps;
+      // the schedule of the sampler
+      std::vector<int64_t> _ddim_timesteps;
+      std::vector<float> _ddim_sigmas;
+      std::vector<float> _ddim_alphas_prev;
    };
 }

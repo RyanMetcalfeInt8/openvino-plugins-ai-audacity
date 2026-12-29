@@ -50,7 +50,6 @@ set( AUDIO_SR_SOURCES
      audio_sr/ddim_sampler.h
      audio_sr/ddpm_latent_diffusion.cpp
      audio_sr/ddpm_latent_diffusion.h
-     audio_sr/distributions.h
      audio_sr/audio_sr.h
      audio_sr/audio_sr.cpp
 )
