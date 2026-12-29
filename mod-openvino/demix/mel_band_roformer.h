@@ -15,7 +15,7 @@ namespace ov_demix
             const std::string& cache_dir = "",
             DemixModel::PadMode pad_mode = DemixModel::PadMode::Constant0);
 
-        torch::Tensor run(torch::Tensor arr) override;
+        void run(const float* mix, float* out) override;
         int64_t chunk_size() override { return 352800; }
         int64_t num_instruments() override { return 1; }
 

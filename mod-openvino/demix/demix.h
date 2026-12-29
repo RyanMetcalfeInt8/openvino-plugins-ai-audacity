@@ -3,16 +3,23 @@
 
 #pragma once
 
+#include <cstdint>
+#include <memory>
+#include <vector>
+
 #include <openvino/openvino.hpp>
-#include <torch/torch.h>
 
 namespace ov_demix
 {
     class DemixModel
     {
     public:
+        virtual ~DemixModel() = default;
 
-        virtual torch::Tensor run(torch::Tensor mix) = 0;
+        // Separates one chunk of audio.
+        //   mix: stereo, [2][chunk_size()] floats (channel after channel)
+        //   out: [num_instruments()][2][chunk_size()] floats
+        virtual void run(const float* mix, float* out) = 0;
 
         virtual int64_t chunk_size() = 0;
         virtual int64_t num_instruments() = 0;

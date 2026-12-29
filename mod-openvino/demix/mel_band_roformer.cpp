@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include <demix/mel_band_roformer.h>
-#include "utils/openvino_utils.h"
+#include <cstring>
+#include <stdexcept>
+
+#include "OVStringUtils.h"
 
 namespace ov_demix
 {
@@ -17,8 +20,6 @@ namespace ov_demix
         {
             auto xml_path = FullPath(model_dir, "mel_band_pre.xml");
             auto model = core.read_model(xml_path);
-            std::cout << "PRE:" << std::endl;
-            logBasicModelInfo(model);
 
             auto compiled_model = core.compile_model(model, "CPU");
             _pre_ir = compiled_model.create_infer_request();
@@ -27,8 +28,6 @@ namespace ov_demix
         {
             auto xml_path = FullPath(model_dir, "mel_band_fwd.xml");
             auto model = core.read_model(xml_path);
-            std::cout << "FWD:" << std::endl;
-            logBasicModelInfo(model);
 
             ov::AnyMap properties = { ov::hint::performance_mode(ov::hint::PerformanceMode::LATENCY) };
 
@@ -44,17 +43,17 @@ namespace ov_demix
         {
             auto xml_path = FullPath(model_dir, "mel_band_post.xml");
             auto model = core.read_model(xml_path);
-            std::cout << "POST:" << std::endl;
-            logBasicModelInfo(model);
 
             auto compiled_model = core.compile_model(model, "CPU");
             _post_ir = compiled_model.create_infer_request();
         }
     }
 
-    torch::Tensor MelBandRoformer::run(torch::Tensor arr)
+    void MelBandRoformer::run(const float* mix, float* out)
     {
-        auto arr_ov = wrap_torch_tensor_as_ov(arr);
+        const size_t samples = static_cast<size_t>(chunk_size());
+        // the model's input is [1, 2, chunk_size]; the mix is used in place
+        ov::Tensor arr_ov(ov::element::f32, ov::Shape{ 1, 2, samples }, const_cast<float*>(mix));
 
         _pre_ir.set_input_tensor(arr_ov);
         _pre_ir.infer();
@@ -73,8 +72,10 @@ namespace ov_demix
         _post_ir.infer();
 
         auto recon_ov = _post_ir.get_tensor("recon");
-
-        //TODO: I think we can remove this clone.
-        return wrap_ov_tensor_as_torch(recon_ov).clone();
+        if (recon_ov.get_size() != 2 * samples)
+        {
+            throw std::runtime_error("MelBandRoformer: unexpected size of the reconstructed audio");
+        }
+        std::memcpy(out, recon_ov.data<float>(), 2 * samples * sizeof(float));
     }
 }

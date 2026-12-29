@@ -3,7 +3,10 @@
 
 #pragma once
 
+#include <complex>
+
 #include <demix/demix.h>
+#include <dsp/stft.h>
 
 namespace ov_demix
 {
@@ -12,7 +15,7 @@ namespace ov_demix
     public:
         HTDemucs(const std::string& model_dir, const std::string& device, const std::string& cache_dir = "");
 
-        torch::Tensor run(torch::Tensor mix) override;
+        void run(const float* mix, float* out) override;
         int64_t chunk_size() override { return _chunk_size; }
         int64_t num_instruments() override { return _num_instruments; }
         bool PadOuterAndCrossFade() override { return false; };
@@ -21,5 +24,10 @@ namespace ov_demix
         ov::InferRequest _forward_ir;
         int64_t _chunk_size = 343980;
         int64_t _num_instruments = 4;
+
+        std::unique_ptr<ov_dsp::Stft> _stft;
+        std::vector<std::complex<float>> _spec;   // the spectrogram of the input
+        std::vector<std::complex<float>> _z;      // the spectrograms of the model's output
+        std::vector<float> _y;                    // their inverse transforms
     };
 }

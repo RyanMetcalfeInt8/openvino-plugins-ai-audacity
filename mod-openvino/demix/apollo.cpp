@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include <demix/apollo.h>
-#include "utils/openvino_utils.h"
+
+#include <stdexcept>
+
+#include "OVStringUtils.h"
 
 namespace ov_demix
 {
@@ -15,8 +18,6 @@ namespace ov_demix
         {
             auto xml_path = FullPath(model_dir, "apollo_fwd.xml");
             auto model = core.read_model(xml_path);
-            std::cout << "FWD:" << std::endl;
-            logBasicModelInfo(model);
 
             ov::AnyMap properties = { ov::hint::performance_mode(ov::hint::PerformanceMode::LATENCY) };
 
@@ -41,74 +42,47 @@ namespace ov_demix
             int64_t num_frames = static_cast<int64_t>(out_shape[3]);
             _chunk_len = (num_frames - 1) * _hop_len - 2 * (_win_len / 2) + _win_len;
 
-            std::cout << "Apollo: _hop_len = " << _hop_len << std::endl;
-            std::cout << "Apollo: _win_len = " << _win_len << std::endl;
-            std::cout << "Apollo: _chunk_len = " << _chunk_len << std::endl;
-
-            _window = torch::hann_window(_win_len, torch::TensorOptions().dtype(torch::kFloat32));
+            _stft = std::make_unique<ov_dsp::Stft>(static_cast<size_t>(_win_len), static_cast<size_t>(_hop_len),
+                ov_dsp::hann_window(static_cast<size_t>(_win_len)), false, ov_dsp::default_threads());
         }
     }
 
-    torch::Tensor Apollo::run(torch::Tensor arr)
+    void Apollo::run(const float* mix, float* out)
     {
-        auto arr_sizes = arr.sizes();
-        TORCH_CHECK(arr_sizes.size() == 3, "Expected input of shape [B, nch, nsample]");
-        int64_t B = arr_sizes[0];
-        int64_t nch = arr_sizes[1];
-        int64_t nsample = arr_sizes[2];
+        const size_t length = static_cast<size_t>(_chunk_len);
+        const size_t bins = static_cast<size_t>(_win_len / 2 + 1);
+        const size_t frames = _stft->frames_for(length);
 
-        auto arr_ov = wrap_torch_tensor_as_ov(arr);
-
-        int64_t win_len = _win_len;
-        int64_t hop_len = _hop_len;
-
-        torch::Tensor spec;
+        // The model's input is the spectrogram of both channels as [2, bins, frames, 2] (real and imaginary part
+        // last), which is how a complex [2, bins, frames] array is laid out in memory.
+        ov::Tensor input = _forward_ir.get_input_tensor();
+        if (input.get_size() != 2 * bins * frames * 2)
         {
-            torch::Tensor input_reshaped = arr.view({ B * nch, nsample });
+            throw std::runtime_error("Apollo: unexpected input shape of the model");
+        }
+        _stft->forward(mix, 2, length, length, reinterpret_cast<std::complex<float>*>(input.data<float>()), bins * frames);
 
-            spec = torch::stft(input_reshaped,
-                /*n_fft=*/win_len,
-                /*hop_length=*/hop_len,
-                /*win_length=*/win_len,
-                /*window=*/_window,
-                /*center=*/true,
-                /*pad_mode=*/"reflect",
-                /*normalized=*/false,
-                /*onesided=*/true,
-                /*return_complex=*/true);
+        _forward_ir.infer();
 
-            torch::Tensor spec_real = torch::view_as_real(spec);  // shape [B*nch, F, T, 2]
-            spec = spec_real.contiguous();
+        // The output is [2, 2 (real, imaginary), bins, frames]: back to a complex spectrogram per channel.
+        const ov::Tensor output = _forward_ir.get_output_tensor();
+        if (output.get_size() != 2 * 2 * bins * frames)
+        {
+            throw std::runtime_error("Apollo: unexpected output shape of the model");
+        }
+        const float* est = output.data<float>();
+        _spec.resize(2 * bins * frames);
+        for (size_t ch = 0; ch < 2; ++ch)
+        {
+            const float* re = est + (ch * 2) * bins * frames;
+            const float* im = est + (ch * 2 + 1) * bins * frames;
+            std::complex<float>* dst = _spec.data() + ch * bins * frames;
+            for (size_t i = 0; i < bins * frames; ++i)
+            {
+                dst[i] = { re[i], im[i] };
+            }
         }
 
-        _forward_ir.set_input_tensor(wrap_torch_tensor_as_ov(spec));
-
-        using namespace std::chrono;
-        using Clock = std::chrono::high_resolution_clock;
-        uint64_t t0 = duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
-        _forward_ir.infer();
-        uint64_t t1 = duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
-
-        std::cout << "inference time = " << t1 - t0 << std::endl;
-
-        auto est_spec = wrap_ov_tensor_as_torch(_forward_ir.get_output_tensor());
-
-        // est_spec shape: [B*nch, 2, F, T]
-        // Split real and imag
-        torch::Tensor real = est_spec.select(1, 0);
-        torch::Tensor imag = est_spec.select(1, 1);
-        auto stft_repr = torch::complex(real, imag);  // shape [B*nch, F, T]
-
-        torch::Tensor output = torch::istft(stft_repr, /*n_fft=*/win_len,
-            /*hop_length=*/hop_len,
-            /*win_length=*/win_len,
-            /*window=*/_window,
-            /*center=*/true,
-            /*normalized=*/false,
-            /*onesided=*/true,
-            /*length=*/c10::nullopt);  // Use nsample if needed
-
-        output = output.view({ B, nch, -1 });
-        return output;
+        _stft->inverse(_spec.data(), 2, frames, bins * frames, 0, out, length);
     }
 }

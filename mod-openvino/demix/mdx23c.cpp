@@ -2,98 +2,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include <demix/mdx23c.h>
-#include "utils/openvino_utils.h"
+
+#include <stdexcept>
+
+#include "OVStringUtils.h"
 
 namespace ov_demix
 {
-
-   struct STFTConfig {
-      int n_fft;
-      int hop_length;
-      int dim_f;
-   };
-
-   class MDX23C::STFT {
-   public:
-      STFT(const STFTConfig& config)
-         : n_fft(config.n_fft),
-         hop_length(config.hop_length),
-         dim_f(config.dim_f),
-         window(torch::hann_window(config.n_fft, /*periodic=*/true, torch::TensorOptions().dtype(torch::kFloat))) {
-      }
-
-      torch::Tensor apply(const torch::Tensor& input) {
-         auto x = input;
-         auto window_on_device = window.to(x.device());
-
-         auto batch_dims = x.sizes().slice(0, x.dim() - 2);
-         int64_t c = x.size(-2);
-         int64_t t = x.size(-1);
-
-         x = x.view({ -1, t });
-         auto stft_result = torch::stft(x, n_fft,
-            hop_length,
-            /*win_length*/n_fft,
-            /*window*/window_on_device,
-            /*center*/true,
-            /*pad_mode*/"reflect",
-            /*normalized*/false,
-            /*onesided*/true,
-            /*return_complex*/true);
-
-         auto x_real = torch::view_as_real(stft_result);  // shape: [B, F, T, 2]
-         x_real = x_real.permute({ 0, 3, 1, 2 });         // -> [B, 2, F, T]
-
-         auto total_channels = c * 2;
-         int64_t f = x_real.size(2);
-         int64_t t_new = x_real.size(3);
-         auto shape = batch_dims.vec();
-         shape.push_back(total_channels);
-         shape.push_back(f);
-         shape.push_back(t_new);
-         x_real = x_real.reshape(shape);
-         return x_real.index({ "...", torch::indexing::Slice(0, dim_f), torch::indexing::Slice() });
-      }
-
-      torch::Tensor inverse(torch::Tensor x) {
-         auto window_on_device = window.to(x.device());
-         auto batch_dims = x.sizes().slice(0, x.dim() - 3);
-         int64_t c = x.size(-3);
-         int64_t f = x.size(-2);
-         int64_t t = x.size(-1);
-         int64_t n = n_fft / 2 + 1;
-
-         auto shape_pad = batch_dims.vec();
-         shape_pad.push_back(c);
-         shape_pad.push_back(n - f);
-         shape_pad.push_back(t);
-
-         auto f_pad = torch::zeros(shape_pad, x.options());
-         x = torch::cat({ x, f_pad }, -2);  // pad frequency dim
-
-         x = x.reshape({ -1, 2, n, t });
-         x = x.permute({ 0, 2, 3, 1 });  // -> [B, F, T, 2]
-         auto x_complex = torch::complex(x.index({ "...", 0 }), x.index({ "...", 1 }));
-
-         auto result = torch::istft(x_complex,
-            /*n_fft*/n_fft,
-            /*hop_length*/hop_length,
-            /*win_length*/n_fft,
-            /*window*/window_on_device,
-            /*center*/true);
-
-         auto shape_final = batch_dims.vec();
-         shape_final.push_back(2);
-         shape_final.push_back(result.size(-1));
-         return result.view(shape_final);
-      }
-
-   private:
-      int n_fft;
-      int hop_length;
-      int dim_f;
-      torch::Tensor window;
-   };
+   namespace
+   {
+      constexpr size_t N_FFT = 2048;
+      constexpr size_t HOP_LENGTH = 512;
+      constexpr size_t DIM_F = 1024; // the frequency bins the model takes: the lowest ones
+   }
 
    MDX23C::MDX23C(const std::string& model_dir,
         const std::string& device,
@@ -104,8 +25,6 @@ namespace ov_demix
         {
             auto xml_path = FullPath(model_dir, "mdx23c_fwd.xml");
             auto model = core.read_model(xml_path);
-            std::cout << "FWD:" << std::endl;
-            logBasicModelInfo(model);
 
             ov::AnyMap properties = { ov::hint::performance_mode(ov::hint::PerformanceMode::LATENCY) };
 
@@ -126,35 +45,71 @@ namespace ov_demix
 
             _num_instruments = out_shape[1];
 
-            std::cout << "_num_instruments = " << _num_instruments << std::endl;
-
-            STFTConfig stft_config;
-            stft_config.n_fft = 2048;
-            stft_config.hop_length = 512;
-            stft_config.dim_f = 1024;
-
-            _stft = std::make_shared<STFT>(stft_config);
+            _stft = std::make_unique<ov_dsp::Stft>(N_FFT, HOP_LENGTH, ov_dsp::hann_window(N_FFT), false, ov_dsp::default_threads());
         }
     }
 
-    torch::Tensor MDX23C::run(torch::Tensor arr)
+    void MDX23C::run(const float* mix, float* out)
     {
-        auto x = _stft->apply(arr);
+        const size_t length = static_cast<size_t>(_chunk_len);
+        const size_t bins = N_FFT / 2 + 1;
+        const size_t frames = _stft->frames_for(length);
+        const size_t S = static_cast<size_t>(_num_instruments);
 
-        _forward_ir.set_input_tensor(wrap_torch_tensor_as_ov(x.contiguous()));
+        // The spectrogram of both channels, as the model's input [1, 4, dim_f, frames]: for each channel its real
+        // part, then its imaginary part; the lowest dim_f bins.
+        ov::Tensor input = _forward_ir.get_input_tensor();
+        const auto in_shape = input.get_shape();
+        if (in_shape.size() != 4 || in_shape[1] != 4 || in_shape[2] != DIM_F || in_shape[3] != frames)
+        {
+            throw std::runtime_error("MDX23C: unexpected input shape of the model");
+        }
+        _spec.resize(2 * bins * frames);
+        _stft->forward(mix, 2, length, length, _spec.data(), bins * frames);
+        float* x = input.data<float>();
+        for (size_t ch = 0; ch < 2; ++ch)
+        {
+            for (size_t f = 0; f < DIM_F; ++f)
+            {
+                const std::complex<float>* src = _spec.data() + (ch * bins + f) * frames;
+                float* re = x + ((ch * 2) * DIM_F + f) * frames;
+                float* im = x + ((ch * 2 + 1) * DIM_F + f) * frames;
+                for (size_t t = 0; t < frames; ++t)
+                {
+                    re[t] = src[t].real();
+                    im[t] = src[t].imag();
+                }
+            }
+        }
 
-        using namespace std::chrono;
-        using Clock = std::chrono::high_resolution_clock;
-        uint64_t t0 = duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
         _forward_ir.infer();
-        uint64_t t1 = duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
 
-        std::cout << "inference time = " << t1 - t0 << std::endl;
+        // The output [1, S, 4, dim_f, frames] back to a spectrogram per stem and channel; the bins above dim_f are zero.
+        const ov::Tensor output = _forward_ir.get_output_tensor();
+        if (output.get_size() != S * 4 * DIM_F * frames)
+        {
+            throw std::runtime_error("MDX23C: unexpected output shape of the model");
+        }
+        const float* y = output.data<float>();
+        _spec.assign(S * 2 * bins * frames, std::complex<float>{});
+        for (size_t s = 0; s < S; ++s)
+        {
+            for (size_t ch = 0; ch < 2; ++ch)
+            {
+                for (size_t f = 0; f < DIM_F; ++f)
+                {
+                    const float* re = y + ((s * 4 + ch * 2) * DIM_F + f) * frames;
+                    const float* im = y + ((s * 4 + ch * 2 + 1) * DIM_F + f) * frames;
+                    std::complex<float>* dst = _spec.data() + ((s * 2 + ch) * bins + f) * frames;
+                    for (size_t t = 0; t < frames; ++t)
+                    {
+                        dst[t] = { re[t], im[t] };
+                    }
+                }
+            }
+        }
 
-        auto fwd_out = wrap_ov_tensor_as_torch(_forward_ir.get_output_tensor());
-
-        auto ret = _stft->inverse(fwd_out);
-
-        return ret;
+        // the signal: (frames - 1) * hop_length == the chunk length
+        _stft->inverse(_spec.data(), S * 2, frames, bins * frames, length, out, length);
     }
 }

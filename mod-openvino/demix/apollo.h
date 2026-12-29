@@ -3,7 +3,10 @@
 
 #pragma once
 
+#include <complex>
+
 #include <demix/demix.h>
+#include <dsp/stft.h>
 
 namespace ov_demix
 {
@@ -15,7 +18,7 @@ namespace ov_demix
             const std::string& device,
             const std::string& cache_dir = "");
 
-        torch::Tensor run(torch::Tensor arr) override;
+        void run(const float* mix, float* out) override;
         int64_t chunk_size() override { return _chunk_len; }
         int64_t num_instruments() override { return 1; }
 
@@ -27,7 +30,9 @@ namespace ov_demix
 
         int64_t _hop_len;
         int64_t _win_len;
-        torch::Tensor _window;
         int64_t _chunk_len;
+
+        std::unique_ptr<ov_dsp::Stft> _stft;
+        std::vector<std::complex<float>> _spec;   // the spectrogram of the model's output
     };
 }

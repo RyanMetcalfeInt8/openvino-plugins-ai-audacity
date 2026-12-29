@@ -44,6 +44,7 @@ add_library(openvino MODULE
     ../mod-openvino/noise_suppression/deepfilternet/dfnet_model.cpp
     ../mod-openvino/noise_suppression/deepfilternet/dfnet_model.h
     ../mod-openvino/dsp/fft.h
+    ../mod-openvino/dsp/stft.h
     ../mod-openvino/demix/demix.cpp
     ../mod-openvino/demix/demix.h
     ../mod-openvino/demix/apollo.cpp

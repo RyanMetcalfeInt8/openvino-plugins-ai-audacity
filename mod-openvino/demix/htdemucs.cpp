@@ -2,18 +2,81 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "demix/htdemucs.h"
-#include "utils/openvino_utils.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+#include "OVStringUtils.h"
 
 namespace ov_demix
 {
+    namespace
+    {
+        constexpr int64_t HOP = 1024;       // hl
+        constexpr int64_t NFFT = 4096;
+        constexpr int64_t SPEC_PAD = HOP / 2 * 3;
+
+        // mean and (unbiased, like torch.std) standard deviation of n values
+        void meanAndStd(const float* x, size_t n, double& mean, double& stddev)
+        {
+            double sum = 0.0;
+            for (size_t i = 0; i < n; ++i)
+            {
+                sum += x[i];
+            }
+            mean = sum / static_cast<double>(n);
+            double squares = 0.0;
+            for (size_t i = 0; i < n; ++i)
+            {
+                const double d = x[i] - mean;
+                squares += d * d;
+            }
+            stddev = std::sqrt(squares / static_cast<double>(n - 1));
+        }
+
+        // The padded signal of 'pad1d': reflect padding, with some zeros added first if the signal is too short to reflect.
+        std::vector<float> pad1d(const float* x, int64_t rows, int64_t length, int64_t padding_left, int64_t padding_right)
+        {
+            int64_t extra_pad_left = 0, extra_pad_right = 0;
+            const int64_t max_pad = std::max(padding_left, padding_right);
+            if (length <= max_pad)
+            {
+                const int64_t extra_pad = max_pad - length + 1;
+                extra_pad_right = std::min(padding_right, extra_pad);
+                extra_pad_left = extra_pad - extra_pad_right;
+                padding_left -= extra_pad_left;
+                padding_right -= extra_pad_right;
+            }
+
+            const int64_t base = extra_pad_left + length + extra_pad_right; // length after the zeros
+            const int64_t out_length = padding_left + base + padding_right;
+            std::vector<float> out(static_cast<size_t>(rows * out_length));
+            std::vector<float> row(static_cast<size_t>(base), 0.f);
+            for (int64_t r = 0; r < rows; ++r)
+            {
+                std::copy(x + r * length, x + (r + 1) * length, row.begin() + extra_pad_left);
+                float* dst = out.data() + r * out_length;
+                std::copy(row.begin(), row.end(), dst + padding_left);
+                for (int64_t i = 0; i < padding_left; ++i)
+                {
+                    dst[i] = row[padding_left - i];
+                }
+                for (int64_t i = 0; i < padding_right; ++i)
+                {
+                    dst[padding_left + base + i] = row[base - 2 - i];
+                }
+            }
+            return out;
+        }
+    }
+
     HTDemucs::HTDemucs(const std::string& model_dir, const std::string& device, const std::string& cache_dir)
     {
         ov::Core core;
 
         auto xml_path = FullPath(model_dir, "htdemucs_fwd.xml");
         auto model = core.read_model(xml_path);
-        std::cout << "htdemucs_v4.xml:" << std::endl;
-        logBasicModelInfo(model);
 
         ov::AnyMap properties = { ov::hint::performance_mode(ov::hint::PerformanceMode::LATENCY) };
 
@@ -40,211 +103,113 @@ namespace ov_demix
         }
         _num_instruments = xt_out_shape[1] / 2;
 
-        std::cout << "HTDemucs: chunk size = " << _chunk_size << std::endl;
-        std::cout << "HTDemucs: num instruments = " << _num_instruments << std::endl;
+        _stft = std::make_unique<ov_dsp::Stft>(NFFT, HOP, ov_dsp::hann_window(NFFT), true, ov_dsp::default_threads());
     }
 
-    static void spectro(torch::Tensor& x, torch::Tensor& z, int n_fft, int hop_length, int pad = 0)
+    void HTDemucs::run(const float* mix, float* out)
     {
-        std::vector<int64_t> other = { x.sizes()[0], x.sizes()[1] };
-        int64_t length = x.sizes()[2];
+        const int64_t length = _chunk_size;
+        const int64_t S = _num_instruments;
 
-        x = x.reshape({ -1, length });
+        // The spectrogram of the signal, padded so that the number of frames is the signal's length / hop_length (when
+        // divisible): padding by 1/4th of the kernel size (nfft), which torch.stft can't do itself.
+        const int64_t le = static_cast<int64_t>(std::ceil(static_cast<float>(length) / static_cast<float>(HOP)));
+        const auto padded = pad1d(mix, 2, length, SPEC_PAD, SPEC_PAD + le * HOP - length);
+        const int64_t padded_length = length + 2 * SPEC_PAD + le * HOP - length;
 
-        //std::cout << "x.shape after x.reshape({ -1, length }); = " << x.sizes() << std::endl;
+        const size_t bins = static_cast<size_t>(NFFT / 2 + 1);
+        const size_t frames = _stft->frames_for(static_cast<size_t>(padded_length));
+        _spec.resize(2 * bins * frames);
+        _stft->forward(padded.data(), 2, static_cast<size_t>(padded_length), static_cast<size_t>(padded_length), _spec.data(), bins * frames);
 
-        torch::Tensor hwindow = torch::hann_window(n_fft).to(x);
-
-        //z = torch::stft(x, n_fft * (1 + pad), hop_length, n_fft, hwindow, true, true, true, )
-        z = torch::stft(x,
-            n_fft * (1 + pad), //n_fft
-            hop_length, //hop_length
-            n_fft, //win_length
-            hwindow, //window
-            true, //center
-            "reflect", //pad_mode
-            true, //normalized
-            true, //onesided
-            true); //return_complex
-
-        int64_t freqs = z.sizes()[1];
-        int64_t frame = z.sizes()[2];
-
-        z = z.view({ other[0], other[1], freqs, frame });
-    }
-
-    static void ispectro(torch::Tensor& z, torch::Tensor& x, int64_t hop_length, int64_t length, int64_t pad = 0)
-    {
-        std::vector<int64_t> other = { z.sizes()[0], z.sizes()[1], z.sizes()[2] };
-        int64_t freqs = z.sizes()[3];
-        int64_t frames = z.sizes()[4];
-        int64_t n_fft = 2 * freqs - 2;
-        z = z.view({ -1, freqs, frames });
-        int64_t win_length = n_fft / (1 + pad);
-        torch::Tensor hwindow = torch::hann_window(win_length).to(z.to(torch::kFloat32));
-        x = torch::istft(z, n_fft, hop_length, win_length, hwindow, true, true, true, length);
-        length = x.sizes()[1];
-        x = x.view({ other[0], other[1], other[2], length });
-    }
-
-    static void pad1d(torch::Tensor& x, torch::Tensor& out, std::vector<int64_t> paddings, float val = 0.)
-    {
-        namespace F = torch::nn::functional;
-        //Tiny wrapper around F.pad, just to allow for reflect padding on small input.
-        // If this is the case, we insert extra 0 padding to the right before the reflection happen.
-        auto length = x.sizes()[2];
-        int64_t padding_left = paddings[0];
-        int64_t padding_right = paddings[1];
-        int max_pad = std::max(padding_left, padding_right);
-        if (length <= max_pad)
+        ov::Tensor x_tensor = _forward_ir.get_tensor("x");
+        ov::Tensor xt_tensor = _forward_ir.get_tensor("xt");
+        const auto x_shape = x_tensor.get_shape(); // [1, 4, Fq, T]
+        const size_t Fq = x_shape[2], T = x_shape[3];
+        if (x_shape.size() != 4 || x_shape[1] != 4 || Fq + 1 != bins || static_cast<int64_t>(T) != le || xt_tensor.get_size() != static_cast<size_t>(2 * length))
         {
-            int64_t extra_pad = max_pad - length + 1;
-            int64_t extra_pad_right = std::min(padding_right, extra_pad);
-            int64_t extra_pad_left = extra_pad - extra_pad_right;
-            paddings = { padding_left - extra_pad_left, padding_right - extra_pad_right };
-            x = F::pad(x, F::PadFuncOptions({ extra_pad_left, extra_pad_right }));
+            throw std::runtime_error("HTDemucs: unexpected input shapes of the model");
         }
 
-        out = F::pad(x, F::PadFuncOptions(paddings).mode(torch::kReflect));
-    }
-
-    static void spec(torch::Tensor& x, torch::Tensor& z)
-    {
-        int64_t hl = 1024;
-        int64_t nfft = 4096;
-
-        // We re-pad the signal in order to keep the property
-        // that the size of the output is exactly the size of the input
-        // divided by the stride (here hop_length), when divisible.
-        // This is achieved by padding by 1/4th of the kernel size (here nfft).
-        // which is not supported by torch.stft.
-        // Having all convolution operations follow this convention allow to easily
-        // align the time and frequency branches later on.
-        int64_t le = int64_t(std::ceil((float)x.sizes()[2] / (float)hl));
-        int64_t pad = hl / 2 * 3;
-
-        pad1d(x, x, { pad, pad + le * hl - x.sizes()[2] });
-
-        //z = spectro(x, nfft, hl)[..., :-1, :]
-        spectro(x, z, nfft, hl);
-        z = z.index({ "...", torch::indexing::Slice(0, z.sizes()[2] - 1),  torch::indexing::Slice(torch::indexing::None) });
-
-        //z = z[..., 2: 2 + le]
-        z = z.index({ "...", torch::indexing::Slice(2, 2 + le) });
-    }
-
-    static void magnitude(torch::Tensor& z, torch::Tensor& m)
-    {
-        int64_t B = z.sizes()[0];
-        int64_t C = z.sizes()[1];
-        int64_t Fr = z.sizes()[2];
-        int64_t T = z.sizes()[3];
-        m = torch::view_as_real(z).permute({ 0, 1, 4, 2, 3 });
-        m = m.reshape({ B, C * 2, Fr, T });
-    }
-
-    static void mask_no_z(torch::Tensor& m, torch::Tensor& out)
-    {
-        int64_t B = m.sizes()[0];
-        int64_t S = m.sizes()[1];
-        int64_t C = m.sizes()[2];
-        int64_t Fr = m.sizes()[3];
-        int64_t T = m.sizes()[4];
-        out = m.view({ B, S, -1, 2, Fr, T }).permute({ 0, 1, 2, 4, 5, 3 });
-        out = torch::view_as_complex(out.contiguous());
-    }
-
-    static void ispec(torch::Tensor& z, torch::Tensor& x, int64_t length)
-    {
-        namespace F = torch::nn::functional;
-        int64_t hl = 1024;
-        z = F::pad(z, F::PadFuncOptions({ 0, 0, 0, 1 }));
-        z = F::pad(z, F::PadFuncOptions({ 2, 2 }));
-        int64_t pad = hl / 2 * 3;
-        int64_t le = hl * (int64_t)(std::ceil((float)length / (float)hl)) + 2 * pad;
-        ispectro(z, x, hl, le);
-        x = x.index({ "...", torch::indexing::Slice(pad, pad + length) });
-    }
-
-    torch::Tensor HTDemucs::run(torch::Tensor mix_tensor)
-    {
-        //length = mix.shape[-1]
-        int64_t length = mix_tensor.sizes()[2];
-
-        if (length != _chunk_size)
-            throw std::runtime_error("Expected length to be chunk_size=" + std::to_string(_chunk_size)
-                + ", but it is " + std::to_string(length));
-
-        torch::Tensor mix = mix_tensor;
-
-        torch::Tensor z;
-        spec(mix_tensor, z);
-
-        torch::Tensor mag;
-        magnitude(z, mag);
-
-        auto x = mag;
-        int64_t B = x.sizes()[0];
-        int64_t C = x.sizes()[1];
-        int64_t Fq = x.sizes()[2];
-        int64_t T = x.sizes()[3];
-
-        //unlike previous Demucs, we always normalize because it is easier.
-        torch::Tensor mean = x.mean({ 1, 2, 3 }, true);
-        torch::Tensor std = x.std({ 1, 2, 3 }, true);
-
-        // x will be the freq.branch input.
-
-        // Prepare the time branch input.
-        torch::Tensor xt = mix;
-        torch::Tensor meant = xt.mean({ 1, 2 }, true);
-        torch::Tensor stdt = xt.std({ 1, 2 }, true);
-        xt = (xt - meant) / (1e-5 + stdt);
-
-        x = (x - mean) / (1e-5 + std);
-
+        // x = the complex spectrogram as channels (left re, left im, right re, right im): the frequencies without the
+        // top one, the frames 2 .. 2 + le. Then normalized (over everything).
+        float* x = x_tensor.data<float>();
+        for (size_t ch = 0; ch < 2; ++ch)
         {
-            ov::Tensor x_tensor = _forward_ir.get_tensor("x");
-            ov::Tensor xt_tensor = _forward_ir.get_tensor("xt");
-
-            x.contiguous();
-            xt.contiguous();
-
-            auto pXTensor = x_tensor.data<float>();
-            auto pXTTensor = xt_tensor.data<float>();
-
-            std::memcpy(pXTensor, x.data_ptr(), x.numel() * x.element_size());
-            std::memcpy(pXTTensor, xt.data_ptr(), xt.numel() * xt.element_size());
-
-            _forward_ir.infer();
-
-            ov::Tensor x_out_tensor = _forward_ir.get_tensor("x_out");
-            ov::Tensor xt_out_tensor = _forward_ir.get_tensor("xt_out");
-
-            auto pXTensor_Out = x_out_tensor.data<float>();
-            auto pXTTensor_Out = xt_out_tensor.data<float>();
-
-            auto x_as_tensor = wrap_ov_tensor_as_torch(x_out_tensor);
-            auto xt_as_tensor = wrap_ov_tensor_as_torch(xt_out_tensor);
-            x = x_as_tensor.clone();
-            xt = xt_as_tensor.clone();
+            for (size_t k = 0; k < Fq; ++k)
+            {
+                const std::complex<float>* src = _spec.data() + (ch * bins + k) * frames + 2;
+                float* re = x + ((ch * 2) * Fq + k) * T;
+                float* im = x + ((ch * 2 + 1) * Fq + k) * T;
+                for (size_t t = 0; t < T; ++t)
+                {
+                    re[t] = src[t].real();
+                    im[t] = src[t].imag();
+                }
+            }
+        }
+        const size_t x_count = x_tensor.get_size();
+        double mean, std_dev;
+        meanAndStd(x, x_count, mean, std_dev);
+        const float mean_f = static_cast<float>(mean), std_f = static_cast<float>(std_dev);
+        for (size_t i = 0; i < x_count; ++i)
+        {
+            x[i] = (x[i] - mean_f) / (1e-5f + std_f);
         }
 
-        int64_t S = _num_instruments;
-        x = x.view({ B, S, -1, Fq, T });
+        // the time branch input: the signal, normalized
+        float* xt = xt_tensor.data<float>();
+        double mean_t, std_t;
+        meanAndStd(mix, static_cast<size_t>(2 * length), mean_t, std_t);
+        const float mean_t_f = static_cast<float>(mean_t), std_t_f = static_cast<float>(std_t);
+        for (int64_t i = 0; i < 2 * length; ++i)
+        {
+            xt[i] = (mix[i] - mean_t_f) / (1e-5f + std_t_f);
+        }
 
-        //x = x * std[:, None] + mean[:, None]
-        x = x * std.index({ torch::indexing::Slice(), torch::indexing::None }) + mean.index({ torch::indexing::Slice(), torch::indexing::None });
+        _forward_ir.infer();
 
-        torch::Tensor zout;
-        mask_no_z(x, zout);
+        const float* x_out = _forward_ir.get_tensor("x_out").data<float>();   // [1, S * 4, Fq, T]
+        const float* xt_out = _forward_ir.get_tensor("xt_out").data<float>(); // [1, S * 2, length]
 
-        ispec(zout, x, _chunk_size);
+        // frequency branch: back to a complex spectrogram per stem and channel (x * std + mean), with the frames and the
+        // top frequency that were cut off as zeros
+        const size_t out_frames = T + 4;
+        auto& z = _z;
+        z.assign(static_cast<size_t>(S * 2) * bins * out_frames, std::complex<float>{});
+        for (int64_t s = 0; s < S; ++s)
+        {
+            for (size_t ch = 0; ch < 2; ++ch)
+            {
+                for (size_t k = 0; k < Fq; ++k)
+                {
+                    const float* re = x_out + ((static_cast<size_t>(s) * 4 + ch * 2) * Fq + k) * T;
+                    const float* im = x_out + ((static_cast<size_t>(s) * 4 + ch * 2 + 1) * Fq + k) * T;
+                    std::complex<float>* dst = z.data() + ((static_cast<size_t>(s) * 2 + ch) * bins + k) * out_frames + 2;
+                    for (size_t t = 0; t < T; ++t)
+                    {
+                        dst[t] = { re[t] * std_f + mean_f, im[t] * std_f + mean_f };
+                    }
+                }
+            }
+        }
 
-        xt = xt.view({ B, S, -1, _chunk_size });
-        xt = xt * stdt.index({ torch::indexing::Slice(), torch::indexing::None }) + meant.index({ torch::indexing::Slice(), torch::indexing::None });
-        x = xt + x;
+        const int64_t inverse_length = HOP * static_cast<int64_t>(std::ceil(static_cast<float>(length) / static_cast<float>(HOP))) + 2 * SPEC_PAD;
+        auto& y = _y;
+        y.resize(static_cast<size_t>(S * 2) * static_cast<size_t>(inverse_length));
+        _stft->inverse(z.data(), static_cast<size_t>(S * 2), out_frames, bins * out_frames, static_cast<size_t>(inverse_length), y.data(),
+            static_cast<size_t>(inverse_length));
 
-        return x;
+        // x = xt * stdt + meant + (the frequency branch, without the padding)
+        for (int64_t row = 0; row < S * 2; ++row)
+        {
+            const float* freq = y.data() + row * inverse_length + SPEC_PAD;
+            const float* time = xt_out + row * length;
+            float* dst = out + row * length;
+            for (int64_t j = 0; j < length; ++j)
+            {
+                dst[j] = (time[j] * std_t_f + mean_t_f) + freq[j];
+            }
+        }
     }
 }
