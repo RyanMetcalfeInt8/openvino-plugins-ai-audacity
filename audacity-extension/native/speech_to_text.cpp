@@ -14,7 +14,10 @@
 #include <vector>
 
 #include <openvino/genai/automatic_speech_recognition/pipeline.hpp>
+#ifdef OPENVINO_GENAI_ENABLE_VAD
+// Experimental OpenVINO GenAI API, not in every GenAI build. See OPENVINO_GENAI_ENABLE_VAD in CMakeLists.txt.
 #include <openvino/genai/automatic_speech_recognition/voice_activity_detector.hpp>
+#endif
 #include <openvino/openvino.hpp>
 
 #include "audio.h"
@@ -103,6 +106,7 @@ class SpeechToTextJob final : public Job
          }
       }
 
+#ifdef OPENVINO_GENAI_ENABLE_VAD
       if (mVadModel)
       {
          // Label times come exclusively from VAD, so the model's own timestamps aren't needed.
@@ -110,6 +114,7 @@ class SpeechToTextJob final : public Job
          runWithVad(pipeline, config);
       }
       else
+#endif
       {
          config.return_timestamps = true;
          runWholeSelection(pipeline, config);
@@ -154,6 +159,7 @@ class SpeechToTextJob final : public Job
       }
    }
 
+#ifdef OPENVINO_GENAI_ENABLE_VAD
    // Run VAD first, then transcribe each detected speech segment separately. Labels come from
    // the VAD timestamps.
    void runWithVad(ov::genai::ASRPipeline &pipeline, const ov::genai::ASRGenerationConfig &config)
@@ -209,6 +215,7 @@ class SpeechToTextJob final : public Job
          setProgress(0.95 * static_cast<double>(index + 1) / static_cast<double>(segments.size()));
       }
    }
+#endif
 
    std::shared_ptr<AudioData> mInput;
    InstalledModel mModel;
@@ -253,6 +260,15 @@ Job *createSpeechToTextJob(std::shared_ptr<AudioData> input, const std::string &
 {
    VadParams vadParams;
    std::optional<InstalledModel> vadModel;
+#ifndef OPENVINO_GENAI_ENABLE_VAD
+   (void)vadEndSilenceMs;
+   (void)vadMaxSegmentMs;
+   (void)vadThreshold;
+   if (useVad)
+   {
+      throw std::runtime_error("Voice Activity Detection isn't available in this build of the extension");
+   }
+#else
    if (useVad)
    {
       if (!(vadEndSilenceMs >= 100.0 && vadEndSilenceMs <= 5000.0) ||
@@ -271,6 +287,7 @@ Job *createSpeechToTextJob(std::shared_ptr<AudioData> input, const std::string &
       }
       vadModel = vadModels.front();
    }
+#endif
    return new SpeechToTextJob(std::move(input), installedModel("speech-to-text", root, model), device,
                               cacheEnabled ? cacheFolder : std::string{}, task, language, initialPrompt, hotwords,
                               std::move(vadModel), vadParams);

@@ -735,7 +735,8 @@ struct Options
    Settings settings;
    std::vector<std::pair<std::string, std::vector<std::string>>> vary;
    int repeat = 1;
-   bool list = false, describe = false, recursive = false, keepGoing = true, saveOutputs = true;
+   bool list = false, describe = false, recursive = false, keepGoing = true, saveOutputs = true, catalog = false;
+   std::vector<std::string> install; // model tokens to install with the Model Manager's downloader
 };
 
 // A user may type a Whisper language as "en"; the setting's choices have it as "<|en|>".
@@ -876,6 +877,61 @@ void runOne(Library &library, const Options &options, const EffectInfo &effect, 
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// Model Manager: the same calls the extension's dialog makes (catalog.list, catalog.installJob, catalog.installState)
+
+void printCatalog(Library &library, const std::string &root)
+{
+   const Json catalog = JsonReader(library.stringCall("catalog.list", Arguments().add(root))).read();
+   std::printf("%-22s %-34s %-10s %s\n", "effect", "model", "state", "to download");
+   for (const Json &model : catalog.find("models")->items)
+   {
+      std::printf("%-22s %-34s %-10s %.1f MB%s\n", model.str("effect").c_str(), model.str("id").c_str(), model.str("state").c_str(),
+                  model.num("missingBytes") / (1024.0 * 1024.0), model.flag("downloadable", true) ? "" : "  (not downloadable)");
+   }
+}
+
+// Installs (or completes, or updates) one model. Returns false on failure or cancel.
+bool installModel(Library &library, const std::string &root, const std::string &token)
+{
+   void *job = library.call("catalog.installJob", Arguments().add(root).add(token)).value.as_object;
+   std::atomic<bool> done{false};
+   std::string runError;
+   std::thread worker([&] {
+      try { library.call("job.run", Arguments().object(job)); }
+      catch (const std::exception &error) { runError = error.what(); }
+      done = true;
+   });
+   std::string lastFile;
+   while (!done)
+   {
+      std::this_thread::sleep_for(std::chrono::milliseconds(200));
+      const Json state = JsonReader(library.stringCall("catalog.installState", Arguments().object(job))).read();
+      const std::string file = state.str("file");
+      if (!file.empty() && file != lastFile)
+      {
+         lastFile = file;
+         std::fprintf(stderr, "\r                                                                    \r");
+         std::printf("  [%.0f/%.0f] %s\n", state.num("fileIndex"), state.num("fileCount"), file.c_str());
+      }
+      std::fprintf(stderr, "\r    %6.1f / %.1f MB", state.num("bytesDone") / (1024.0 * 1024.0), state.num("bytesTotal") / (1024.0 * 1024.0));
+   }
+   worker.join();
+   std::fprintf(stderr, "\r                                        \r");
+   const Json state = JsonReader(library.stringCall("catalog.installState", Arguments().object(job))).read();
+   const std::string status = state.str("status");
+   std::string error = state.str("error");
+   if (error.empty()) error = runError;
+   try { library.destroy(job); } catch (...) {}
+   if (status == "installed" && runError.empty())
+   {
+      std::printf("  %s: installed\n", token.c_str());
+      return true;
+   }
+   std::printf("  %s: %s%s%s\n", token.c_str(), status.empty() ? "FAILED" : status.c_str(), error.empty() ? "" : " - ", error.c_str());
+   return false;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // Command line
 
 void usage()
@@ -884,6 +940,10 @@ void usage()
       "ov_bench - run the OpenVINO AI effects from the command line\n"
       "\n"
       "  ov_bench --list                    show devices, effects, settings and installed models\n"
+      "  ov_bench --catalog --models <folder>       every known model and its state under the model root\n"
+      "  ov_bench --install <ids> --models <folder> download/complete/update models the way the Model Manager does\n"
+      "                                              (<ids>: comma-separated model ids from --catalog; verified against\n"
+      "                                              the download manifest). Exit code 1 if one fails.\n"
       "  ov_bench --effect <name> --input <file or folder> [options]\n"
       "\n"
       "Options:\n"
@@ -1080,6 +1140,8 @@ int main(int argc, char **argv)
          if (argument == "--help" || argument == "-h") { usage(); return 0; }
          else if (argument == "--list") options.list = true;
          else if (argument == "--describe") options.describe = true;
+         else if (argument == "--catalog") options.catalog = true;
+         else if (argument == "--install") { for (auto &id : split(value(), ',')) options.install.push_back(id); }
          else if (argument == "--library") options.library = fromUtf8(value());
          else if (argument == "--models") options.modelRoot = value();
          else if (argument == "--cache") { options.cacheFolder = value(); options.cacheEnabled = true; }
@@ -1116,6 +1178,20 @@ int main(int argc, char **argv)
       {
          printList(library, effects, options.modelRoot);
          return 0;
+      }
+      if (options.catalog || !options.install.empty())
+      {
+         if (options.modelRoot.empty()) throw std::runtime_error("Give the model folder with --models (or OPENVINO_AI_MODEL_ROOT)");
+         fs::create_directories(fromUtf8(options.modelRoot));
+         bool allInstalled = true;
+         for (const auto &token : options.install)
+         {
+            std::printf("Installing %s into %s\n", token.c_str(), options.modelRoot.c_str());
+            try { allInstalled = installModel(library, options.modelRoot, token) && allInstalled; }
+            catch (const std::exception &error) { std::printf("  %s: FAILED - %s\n", token.c_str(), error.what()); allInstalled = false; }
+         }
+         if (options.catalog) printCatalog(library, options.modelRoot);
+         return allInstalled ? 0 : 1;
       }
       if (options.modelRoot.empty()) throw std::runtime_error("Give the model folder with --models (or OPENVINO_AI_MODEL_ROOT)");
       const auto effectIt = std::find_if(effects.begin(), effects.end(), [&](const EffectInfo &e) { return e.id == options.effect; });

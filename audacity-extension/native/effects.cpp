@@ -62,6 +62,7 @@ struct Setting
    std::vector<Choice> choices;
    bool repeatable = false;
    bool ui = true;
+   bool available = true; // false: this build can't do it (e.g. VAD in a build without OPENVINO_GENAI_ENABLE_VAD); the dialog greys it out
 };
 
 // A value after it was checked and converted to the type of its setting.
@@ -329,7 +330,23 @@ std::vector<Effect> makeEffects()
          numeric(Type::Int, "vadEndSilence", "VAD End Silence", "800", 100, 5000, 100, "ms"),
          numeric(Type::Int, "vadMaxSegment", "VAD Max Segment", "20000", 1000, 30000, 1000, "ms"),
          numeric(Type::Number, "vadThreshold", "VAD Speech/Noise Threshold", "0.6", 0, 1, 0.05)};
+#ifndef OPENVINO_GENAI_ENABLE_VAD
+      // OpenVINO GenAI's VAD is experimental and not in every GenAI build: the settings stay, but are unavailable.
+      for (auto &setting : effect.settings)
+      {
+         if (setting.id == "useVad" || setting.id.rfind("vad", 0) == 0)
+         {
+            setting.available = false;
+         }
+      }
+#endif
       effect.check = [](const Resolved &r, const Context &c) -> std::string {
+#ifndef OPENVINO_GENAI_ENABLE_VAD
+         if (r.flag("useVad"))
+         {
+            return "Voice Activity Detection isn't available in this build of the extension";
+         }
+#endif
          if (r.flag("useVad") && installedModels("voice-activity-detection", c.root).empty())
          {
             return "Voice Activity Detection is enabled, but no VAD model is installed";
@@ -477,6 +494,10 @@ std::string dynamicDefault(const Effect &effect, const Setting &setting, const s
    case Type::Bool:
       if (effect.id == "speech-to-text" && setting.id == "useVad")
       {
+         if (!setting.available)
+         {
+            return "false";
+         }
          return installedModels("voice-activity-detection", root).empty() ? "false" : "true";
       }
       return setting.defaultValue;
@@ -819,7 +840,8 @@ std::string describeJson(const std::string &root)
          json += std::string(firstSetting ? "" : ",") + "{\"id\":" + jsonString(setting.id) +
                  ",\"name\":" + jsonString(setting.name) + ",\"type\":" + jsonString(typeName(setting.type)) +
                  ",\"default\":" + defaultJson(setting, setting.repeatable ? std::string{} : dynamicDefault(effect, setting, root)) +
-                 ",\"ui\":" + (setting.ui ? "true" : "false") + ",\"repeatable\":" + (setting.repeatable ? "true" : "false");
+                 ",\"ui\":" + (setting.ui ? "true" : "false") +
+                 ",\"available\":" + (setting.available ? "true" : "false") + ",\"repeatable\":" + (setting.repeatable ? "true" : "false");
          firstSetting = false;
          if (setting.hasRange)
          {

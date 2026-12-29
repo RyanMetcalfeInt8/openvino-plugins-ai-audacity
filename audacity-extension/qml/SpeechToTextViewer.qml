@@ -45,9 +45,13 @@ OvViewer {
         Layout.fillWidth: true
     }
 
+    // A build without VAD support doesn't offer the parameter (see OPENVINO_GENAI_ENABLE_VAD): the box stays off and greyed out.
     OvCheckBox {
-        text: "Use Voice Activity Detection"
+        text: root.hasParam("useVad") ? "Use Voice Activity Detection"
+                                      : "Use Voice Activity Detection (not available in this build)"
         paramId: "useVad"
+        boxEnabled: root.hasParam("useVad")
+        checked: root.vadOn
     }
 
     OvCheckBox {

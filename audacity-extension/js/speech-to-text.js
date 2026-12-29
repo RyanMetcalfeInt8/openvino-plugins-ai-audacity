@@ -3,7 +3,8 @@ const common = require("./common.js")
 function createEffect() {
     const library = common.openLibrary()
     const definition = common.effectDefinition(library, "speech-to-text")
-    // VAD is optional: it's only offered if a voice activity detection model is installed.
+    // VAD is optional: it's only offered if a voice activity detection model is installed. (In a build without VAD
+    // support the library marks the VAD settings unavailable and common.parameters leaves them out.)
     const vadAvailable = common.models(library, "voice-activity-detection").length > 0
     const parameters = common.parameters(library, definition, {
         adjust: {

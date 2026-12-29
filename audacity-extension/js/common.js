@@ -132,6 +132,10 @@ function parameters(library, definition, options) {
     for (const setting of definition.settings) {
         if (!setting.ui)
             continue
+        // A setting this build of the native library can't do is left out; a viewer greys out its control (hasParam).
+        // Its default stays in effect, and the library rejects an explicit value.
+        if (setting.available === false)
+            continue
         const parameter = { id: setting.id, name: setting.name }
         if (setting.unit)
             parameter.unit = setting.unit

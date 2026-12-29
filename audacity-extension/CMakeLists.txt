@@ -74,6 +74,14 @@ if(WIN32)
     target_link_libraries(openvino PRIVATE winhttp)
 endif()
 
+# Voice Activity Detection for Speech-to-Text uses an experimental OpenVINO GenAI API (ov::genai::VAD) that is not in the
+# released or nightly GenAI builds yet. Off by default: the VAD code isn't compiled and the dialog greys out the VAD check
+# box. Turn it on with a GenAI build that has openvino/genai/automatic_speech_recognition/voice_activity_detector.hpp.
+option(OPENVINO_GENAI_ENABLE_VAD "Build Voice Activity Detection support (needs an OpenVINO GenAI with the VAD API)" OFF)
+if(OPENVINO_GENAI_ENABLE_VAD)
+    target_compile_definitions(openvino PRIVATE OPENVINO_GENAI_ENABLE_VAD=1)
+endif()
+
 target_compile_features(openvino PRIVATE cxx_std_17)
 target_compile_options(openvino PRIVATE ${TORCH_CXX_FLAGS})
 target_include_directories(openvino PRIVATE ../mod-openvino)
