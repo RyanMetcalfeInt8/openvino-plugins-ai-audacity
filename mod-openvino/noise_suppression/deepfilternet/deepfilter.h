@@ -2,9 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
-#include <torch/torch.h>
+#include <complex>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <optional>
+#include <string>
+#include <vector>
+
 #include "dfnet_model.h"
+#include "dsp/fft.h"
 
 namespace ov_deepfilternet
 {
@@ -24,58 +31,48 @@ namespace ov_deepfilternet
          int64_t nb_df = 96,
          double alpha = 0.99);
 
-      // Used to subscribe to progress updates. This function can return false to 
+      // Used to subscribe to progress updates. This function can return false to
       // cancel. In that case, 'filter' will return an empty wav.
       typedef bool (*ProgressCallbackFunc)(float perc_complete, //<- range 0 to 1
          void* user);
 
-      std::shared_ptr<std::vector<float>> filter(torch::Tensor noisy_audio, std::optional<float> atten_lim_db = {},
-         float normalize_atten_lim = 20, float df3_post_filter = false,
+      // Filters one channel of audio (sample rate 'sr'). The result has the same length.
+      std::shared_ptr<std::vector<float>> filter(const float* noisy_audio, size_t sample_count,
+         std::optional<float> atten_lim_db = {}, float normalize_atten_lim = 20, bool df3_post_filter = false,
          ProgressCallbackFunc callback = nullptr, void* callback_user = nullptr);
 
    private:
 
-      std::shared_ptr<std::vector<float>> forward(torch::Tensor noisy_audio, bool pad = true, std::optional<float> atten_lim_db = {}, float normalize_atten_lim = 20, float df3_post_filter=false);
-      std::tuple<torch::Tensor, torch::Tensor, torch::Tensor> _df_features(torch::Tensor audio);
-      torch::Tensor _analysis_time(torch::Tensor input_data);
-      torch::Tensor _frame_analysis(torch::Tensor input_frame);
-      torch::Tensor _erb_norm_time(torch::Tensor input_data, float alpha = 0.9);
-      torch::Tensor _band_mean_norm_erb(torch::Tensor xs, float alpha, float denominator = 40.0);
-      torch::Tensor _erb(const torch::Tensor& input_data, bool db = true);
-      torch::Tensor _unit_norm_time(torch::Tensor input_data, float alpha = 0.9);
-      torch::Tensor _band_unit_norm(torch::Tensor xs, float alpha);
-      torch::Tensor _synthesis_time(torch::Tensor input_data);
-      torch::Tensor _frame_synthesis(torch::Tensor input_data);
+      using Complex = std::complex<float>;
 
-      int64_t fwd_count = 0;
+      // One chunk of exactly num_static_hops() - 2 hops of audio.
+      std::shared_ptr<std::vector<float>> forward(const std::vector<float>& noisy_audio, bool pad, std::optional<float> atten_lim_db,
+         float normalize_atten_lim, bool df3_post_filter);
+
+      // STFT of the padded audio, and the ERB and unit-normalized spectral features the network takes.
+      void _df_features(const std::vector<float>& audio, std::vector<Complex>& spec, std::vector<float>& erb_feat,
+         std::vector<Complex>& spec_feat);
+
+      // ISTFT with overlap-add of all frames.
+      std::vector<float> _synthesis_time(const std::vector<Complex>& spec);
 
       int64_t _fft_size;
       int64_t _frame_size;
-      int64_t _window_size;
-      int64_t _window_size_h;
       int64_t _freq_size;
-      double _wnorm;
+      float _wnorm;
       int64_t _sr;
       int64_t _min_nb_freqs;
       int64_t _nb_df;
       int64_t _n_erb_features;
-      double _alpha;
+      float _alpha;
 
-      std::vector< double > _mean_norm_init;
-      std::vector< double > _unit_norm_init;
+      std::vector<double> _mean_norm_init;
+      std::vector<double> _unit_norm_init;
 
-      torch::Tensor _window;
-      torch::Tensor _erb_indices;
+      std::vector<float> _window;
+      std::vector<int64_t> _erb_widths;
 
-
-      std::shared_ptr<torch::nn::Conv1d> _erb_conv;
-
-      //registered buffers
-      torch::Tensor _reg_analysis_mem;
-      torch::Tensor _reg_synthesis_mem;
-      torch::Tensor _reg_band_unit_norm_state;
-      torch::Tensor _reg_erb_norm_state;
-      void _reset_reg();
+      ov_dsp::RealFft _fft;
 
       std::shared_ptr< DFNetModel > _dfnet;
    };

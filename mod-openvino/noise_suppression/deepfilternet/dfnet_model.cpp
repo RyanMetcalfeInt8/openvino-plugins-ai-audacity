@@ -1,110 +1,43 @@
 // Copyright (C) 2024 Intel Corporation
 // SPDX-License-Identifier: GPL-3.0-only
 #include "dfnet_model.h"
-#include "utils/openvino_utils.h"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <stdexcept>
+
+#include "OVStringUtils.h"
+
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
 
 namespace ov_deepfilternet
 {
-   static torch::Tensor erb_fb(torch::Tensor erb_widths, int64_t sr, bool normalized = true, bool inverse = false)
+   using Complex = std::complex<float>;
+
+   static inline Complex multiply(Complex a, Complex b)
    {
-      using namespace torch::indexing;
-
-      auto n_freqs = torch::sum(erb_widths).item().toLong();;
-
-      std::cout << "n_freqs = " << n_freqs << std::endl;
-
-      auto all_freqs = torch::linspace(0, sr / 2, n_freqs + 1).index({ Slice(None, -1) });
-
-      std::cout << "all_freqs shape = " << all_freqs.sizes() << std::endl;
-
-      torch::Tensor zero = torch::zeros({ 1 }, torch::kInt64);
-      torch::Tensor extended_widths = torch::cat({ zero, erb_widths });
-      torch::Tensor cumsum = torch::cumsum(extended_widths, 0);
-      torch::Tensor b_pts = cumsum.slice(0, 0, -1);
-
-      std::cout << "b_pts shape = " << b_pts.sizes() << std::endl;
-
-      torch::Tensor fb = torch::zeros({ all_freqs.size(0), b_pts.size(0) });
-      for (int64_t i = 0; i < b_pts.size(0); ++i) {
-         int64_t b = b_pts[i].item<int64_t>();
-         int64_t w = erb_widths[i].item<int64_t>();
-
-         fb.index({ torch::indexing::Slice(b, b + w), i }) = 1;
-      }
-
-      // Normalize to constant energy per resulting band
-      if (inverse)
-      {
-         fb = fb.t();
-         if (!normalized)
-         {
-            fb /= fb.sum(1, true);
-         }
-      }
-      else
-      {
-         if (normalized)
-         {
-            fb /= fb.sum(0);
-         }
-      }
-
-      return fb;
+      return { a.real() * b.real() - a.imag() * b.imag(), a.real() * b.imag() + a.imag() * b.real() };
    }
 
-   class Mask
-   {
-   public:
-
-      Mask(torch::Tensor erb_inv_fb, bool post_filter = false, double eps = 1e-12)
-      {
-         _erb_inv_fb = erb_inv_fb;
-         _post_filter = post_filter;
-         _eps = eps;
-      }
-
-      torch::Tensor forward(torch::Tensor spec, torch::Tensor mask, std::optional<torch::Tensor> atten_lim = {})
-      {
-         if (_post_filter)
-         {
-            throw std::runtime_error("post_filter not implemented!");
-         }
-
-         if (atten_lim)
-         {
-            throw std::runtime_error("atten_lim path not implemented!");
-         }
-
-         mask = mask.matmul(_erb_inv_fb);
-         if (!spec.is_complex())
-         {
-            mask = mask.unsqueeze(4);
-         }
-
-         return spec * mask;
-      }
-   private:
-
-      torch::Tensor _erb_inv_fb;
-      bool _post_filter;
-      double _eps;
-
-   };
-
    DFNetModel::DFNetModel(std::string model_folder, std::string device, ModelSelection model_selection,
-      std::optional<std::string> openvino_cache_dir, torch::Tensor erb_widths, int64_t lookahead, int64_t nb_df)
-      : _nb_df(nb_df), _df(nb_df, 5, 2)
+      std::optional<std::string> openvino_cache_dir, const std::vector<int64_t>& erb_widths, int64_t lookahead, int64_t nb_df)
+      : _num_erb_bands(static_cast<int64_t>(erb_widths.size())), _lookahead(lookahead), _nb_df(nb_df)
    {
-      auto erb_inv_fb = erb_fb(erb_widths, 48000, true, true);
+      // Every band covers a run of consecutive STFT bins. Each bin's mask value is its band's (the inverse
+      // of the ERB filterbank, which averages the bins of a band).
+      for (int64_t band = 0; band < _num_erb_bands; ++band)
+      {
+         for (int64_t i = 0; i < erb_widths[band]; ++i)
+         {
+            _erb_band_of_freq.push_back(band);
+         }
+      }
+      _num_freqs = static_cast<int64_t>(_erb_band_of_freq.size());
 
       _bDF3 = (model_selection == ModelSelection::DEEPFILTERNET3);
-
-      if (lookahead > 0)
-      {
-         _pad_feat = std::make_shared<torch::nn::ConstantPad2d>(torch::nn::ConstantPad2dOptions({ 0, 0, -lookahead, lookahead }, 0.0));
-      }
-
-      _mask = std::make_shared<Mask>(erb_inv_fb);
 
       _core = std::make_shared< ov::Core >();
 
@@ -114,63 +47,33 @@ namespace ov_deepfilternet
       }
 
       _num_hops = 3002;
-
-#define DFNET_USE_ONNX 0 //set to 1 to use .onnx models, set to 0 to use OpenVINO IR (.xml)
+      const int64_t emb_size = _bDF3 ? 512 : 256;
 
       //enc
       {
-#if DFNET_USE_ONNX
-         auto model_fullpath = FullPath(model_folder, "enc.onnx");
-#else
-         auto model_fullpath = FullPath(model_folder, "enc.xml");
-#endif
-         auto model = _core->read_model(model_fullpath);
+         auto model = _core->read_model(FullPath(model_folder, "enc.xml"));
 
          std::map<ov::Output<ov::Node>, ov::PartialShape> port_to_shape;
-         port_to_shape[model->input("feat_erb")] = { 1, 1, _num_hops, 32 };
-         port_to_shape[model->input("feat_spec")] = { 1, 2, _num_hops, 96 };
+         port_to_shape[model->input("feat_erb")] = { 1, 1, _num_hops, _num_erb_bands };
+         port_to_shape[model->input("feat_spec")] = { 1, 2, _num_hops, _nb_df };
          model->reshape(port_to_shape);
 
-         std::cout << "enc: " << std::endl;
-         logBasicModelInfo(model);
-#if 0
-         //dump IR
-         ov::serialize(model, "enc.xml", "enc.bin");
-#endif
          auto compiledModel = _core->compile_model(model, device);
          _infer_request_enc = compiledModel.create_infer_request();
       }
 
       //erb_dec
       {
-#if DFNET_USE_ONNX
-         auto model_fullpath = FullPath(model_folder, "erb_dec.onnx");
-#else
-         auto model_fullpath = FullPath(model_folder, "erb_dec.xml");
-#endif
-         auto model = _core->read_model(model_fullpath);
+         auto model = _core->read_model(FullPath(model_folder, "erb_dec.xml"));
 
          std::map<ov::Output<ov::Node>, ov::PartialShape> port_to_shape;
-         if (_bDF3)
-         {
-            port_to_shape[model->input("emb")] = { 1, _num_hops, 512 };
-         }
-         else
-         {
-            port_to_shape[model->input("emb")] = { 1, _num_hops, 256 };
-         }
-
+         port_to_shape[model->input("emb")] = { 1, _num_hops, emb_size };
          port_to_shape[model->input("e3")] = { 1, 64, _num_hops, 8 };
          port_to_shape[model->input("e2")] = { 1, 64, _num_hops, 8 };
          port_to_shape[model->input("e1")] = { 1, 64, _num_hops, 16 };
-         port_to_shape[model->input("e0")] = { 1, 64, _num_hops, 32 };
+         port_to_shape[model->input("e0")] = { 1, 64, _num_hops, _num_erb_bands };
          model->reshape(port_to_shape);
-#if 0
-         //dump IR
-         ov::serialize(model, "erb_dec.xml", "erb_dec.bin");
-#endif
-         std::cout << "erb_dec: " << std::endl;
-         logBasicModelInfo(model);
+
          auto compiledModel = _core->compile_model(model, device);
          _infer_request_erb_dec = compiledModel.create_infer_request();
 
@@ -184,30 +87,13 @@ namespace ov_deepfilternet
 
       //df_dec
       {
-#if DFNET_USE_ONNX
-         auto model_fullpath = FullPath(model_folder, "df_dec.onnx");
-#else
-         auto model_fullpath = FullPath(model_folder, "df_dec.xml");
-#endif
-         auto model = _core->read_model(model_fullpath);
+         auto model = _core->read_model(FullPath(model_folder, "df_dec.xml"));
 
          std::map<ov::Output<ov::Node>, ov::PartialShape> port_to_shape;
-         if (_bDF3)
-         {
-            port_to_shape[model->input("emb")] = { 1, _num_hops, 512 };
-         }
-         else
-         {
-            port_to_shape[model->input("emb")] = { 1, _num_hops, 256 };
-         }
-         port_to_shape[model->input("c0")] = { 1, 64, _num_hops, 96 };
+         port_to_shape[model->input("emb")] = { 1, _num_hops, emb_size };
+         port_to_shape[model->input("c0")] = { 1, 64, _num_hops, _nb_df };
          model->reshape(port_to_shape);
-#if 0
-         //dump IR
-         ov::serialize(model, "df_dec.xml", "df_dec.bin");
-#endif
-         std::cout << "df_dec: " << std::endl;
-         logBasicModelInfo(model);
+
          auto compiledModel = _core->compile_model(model, device);
          _infer_request_df_dec = compiledModel.create_infer_request();
 
@@ -216,55 +102,41 @@ namespace ov_deepfilternet
       }
    }
 
-   torch::Tensor DFNetModel::forward(torch::Tensor spec, torch::Tensor feat_erb, torch::Tensor feat_spec, bool post_filter)
+   std::vector<Complex> DFNetModel::forward(const std::vector<Complex>& spec, const std::vector<float>& feat_erb,
+      const std::vector<Complex>& feat_spec, bool post_filter)
    {
+      const size_t T = static_cast<size_t>(_num_hops);
+      const size_t F = static_cast<size_t>(_num_freqs);
+      const size_t B = static_cast<size_t>(_num_erb_bands);
+      const size_t D = static_cast<size_t>(_nb_df);
+      const size_t order = static_cast<size_t>(_df_order);
+      const size_t lookahead = static_cast<size_t>(_lookahead);
 
-      if (_bDF3)
+      if (spec.size() != T * F || feat_erb.size() != T * B || feat_spec.size() != T * D)
       {
-         return forward_df3(spec, feat_erb, feat_spec, post_filter);
-      }
-      else
-      {
-         return forward_df2(spec, feat_erb, feat_spec);
-      }
-   }
-
-   static inline torch::Tensor as_complex(torch::Tensor x)
-   {
-      if (torch::is_complex(x))
-         return x;
-
-      if (x.size(-1) != 2)
-      {
-         throw std::runtime_error("Last dimension need to be of length 2 (re + im)");
+         throw std::invalid_argument("DFNetModel::forward: the inputs must have num_static_hops() frames");
       }
 
-      if (x.stride(-1) != 1)
+      //enc. The encoder sees the features 'lookahead' frames ahead (zeros past the end).
       {
-         x = x.contiguous();
-      }
-
-      return torch::view_as_complex(x);
-   }
-
-   torch::Tensor DFNetModel::forward_df3(torch::Tensor spec, torch::Tensor feat_erb, torch::Tensor feat_spec, bool post_filter)
-   {
-
-      feat_spec = feat_spec.squeeze(1).permute({ 0, 3, 1, 2 });
-      feat_erb = (*_pad_feat)(feat_erb);
-      feat_spec = (*_pad_feat)(feat_spec);
-
-      //run enc
-      {
-         auto ov_erb = wrap_ov_tensor_as_torch(_infer_request_enc.get_tensor("feat_erb"));
-         auto ov_feat_spec = wrap_ov_tensor_as_torch(_infer_request_enc.get_tensor("feat_spec"));
-
-         ov_erb.copy_(feat_erb);
-         ov_feat_spec.copy_(feat_spec);
+         float* erb = _infer_request_enc.get_tensor("feat_erb").data<float>();   // [1, 1, T, B]
+         float* sp = _infer_request_enc.get_tensor("feat_spec").data<float>();   // [1, 2, T, D]
+         for (size_t t = 0; t < T; ++t)
+         {
+            const size_t src = t + lookahead;
+            for (size_t b = 0; b < B; ++b)
+            {
+               erb[t * B + b] = (src < T) ? feat_erb[src * B + b] : 0.f;
+            }
+            for (size_t f = 0; f < D; ++f)
+            {
+               const Complex v = (src < T) ? feat_spec[src * D + f] : Complex{};
+               sp[t * D + f] = v.real();
+               sp[(T + t) * D + f] = v.imag();
+            }
+         }
 
          _infer_request_enc.infer();
-
-         auto lsnr = wrap_ov_tensor_as_torch(_infer_request_enc.get_tensor("lsnr"));
 
          //note: remember, the output tensors of _infer_request_enc are set as input tensors for
          // both _infer_request_erb_dec and _infer_request_df_dec, which is why you don't see me explictly
@@ -272,145 +144,75 @@ namespace ov_deepfilternet
          // infer_requests.
       }
 
-      //expose this?
-      bool run_erb = true;
-
-      torch::Tensor m, spec_m;
-      if (run_erb)
+      // ERB decoder: a gain per ERB band and frame, applied to every bin of the band.
+      std::vector<Complex> masked(spec.size());
       {
          _infer_request_erb_dec.infer();
-         m = wrap_ov_tensor_as_torch(_infer_request_erb_dec.get_tensor("m"));
-
-         //auto pad_spec = torch::nn::functional::pad(spec, torch::nn::functional::PadFuncOptions({ 0, 0, 0, 0, 1, -1, 0, 0 }).value(0.0));
-
-         spec_m = _mask->forward(spec, m);
-
-      }
-      else
-      {
-         //todo?
-         throw std::runtime_error("not implemented run_erb=false");
-      }
-
-      //expose this?
-      bool run_df = true;
-
-      torch::Tensor df_coefs;
-      if (run_df)
-      {
-         _infer_request_df_dec.infer();
-
-         df_coefs = wrap_ov_tensor_as_torch(_infer_request_df_dec.get_tensor("coefs"));
-
-         //DfOutputReshapeMF forward
+         auto m_tensor = _infer_request_erb_dec.get_tensor("m");
+         if (m_tensor.get_size() != T * B)
          {
-
-            std::vector< int64_t > new_shape;
-            for (size_t i = 0; i < df_coefs.sizes().size(); i++)
+            throw std::runtime_error("DFNetModel: unexpected size of the ERB mask");
+         }
+         const float* m = m_tensor.data<float>();   // [1, 1, T, B]
+         for (size_t t = 0; t < T; ++t)
+         {
+            for (size_t f = 0; f < F; ++f)
             {
-               new_shape.push_back(df_coefs.size(i));
+               const float gain = m[t * B + static_cast<size_t>(_erb_band_of_freq[f])];
+               masked[t * F + f] = { spec[t * F + f].real() * gain, spec[t * F + f].imag() * gain };
             }
-
-            new_shape[new_shape.size() - 1] = -1;
-            new_shape.push_back(2);
-
-            df_coefs = df_coefs.view(new_shape);
-            df_coefs = df_coefs.permute({ 0, 3, 1, 2, 4 });
          }
       }
-      else
+
+      // Deep filtering decoder: per frame and bin, the coefficients of an 'order'-tap complex filter over neighboring frames.
+      _infer_request_df_dec.infer();
+      auto coefs_tensor = _infer_request_df_dec.get_tensor("coefs");
+      if (coefs_tensor.get_size() != T * D * order * 2)
       {
-         throw std::runtime_error("not implemented run_df=false");
+         throw std::runtime_error("DFNetModel: unexpected size of the deep filter coefficients");
       }
+      const float* coefs = coefs_tensor.data<float>();   // [1, T, D, order * 2]: re, im of each tap
 
-      using namespace torch::indexing;
-      auto spec_e = _df.forward(spec.clone(), df_coefs);
-      spec_e.index_put_({ "...", Slice(_nb_df, None),  Slice(None) }, spec_m.index({ "...", Slice(_nb_df, None),  Slice(None) }));
-
-      if (post_filter)
+      // DeepFilterNet3 filters the noisy spectrum (and takes the masked one above the filtered bins);
+      // DeepFilterNet2 filters the masked spectrum.
+      const std::vector<Complex>& source = _bDF3 ? spec : masked;
+      std::vector<Complex> enhanced = masked;
+      for (size_t t = 0; t < T; ++t)
       {
-         float beta = 0.02f;
-         float eps = 1e-12f;
-         auto mask = (as_complex(spec_e).abs() / as_complex(spec).abs().add(eps)).clamp(eps, 1);
-         auto mask_sin = mask * torch::sin(M_PI * mask / 2).clamp_min(eps);
-         auto pf = (1 + beta) / (1 + beta * mask.div(mask_sin).pow(2));
-         spec_e = spec_e * pf.unsqueeze(-1);
-      }
-
-      return spec_e;
-   }
-
-   torch::Tensor DFNetModel::forward_df2(torch::Tensor spec, torch::Tensor feat_erb, torch::Tensor feat_spec)
-   {
-      feat_spec = feat_spec.squeeze(1).permute({ 0, 3, 1, 2 });
-      feat_erb = (*_pad_feat)(feat_erb);
-      feat_spec = (*_pad_feat)(feat_spec);
-
-      //run enc
-      {
-         auto ov_erb = wrap_ov_tensor_as_torch(_infer_request_enc.get_tensor("feat_erb"));
-         auto ov_feat_spec = wrap_ov_tensor_as_torch(_infer_request_enc.get_tensor("feat_spec"));
-
-         ov_erb.copy_(feat_erb);
-         ov_feat_spec.copy_(feat_spec);
-
-         _infer_request_enc.infer();
-
-
-         //note: remember, the output tensors of _infer_request_enc are set as input tensors for
-         // both _infer_request_erb_dec and _infer_request_df_dec, which is why you don't see me explictly
-         // grabbing the output of the above infer, and copying them to the input tensors for the other
-         // infer_requests.
-      }
-
-      //expose this?
-      bool run_erb = true;
-      {
-         _infer_request_erb_dec.infer();
-         auto m = wrap_ov_tensor_as_torch(_infer_request_erb_dec.get_tensor("m"));
-
-         //auto pad_spec = torch::nn::functional::pad(spec, torch::nn::functional::PadFuncOptions({ 0, 0, 0, 0, 1, -1, 0, 0 }).value(0.0));
-
-         spec = _mask->forward(spec, m);
-      }
-
-      //expose this?
-      bool run_df = true;
-
-      torch::Tensor df_coefs;
-      if (run_df)
-      {
-         _infer_request_df_dec.infer();
-
-         df_coefs = wrap_ov_tensor_as_torch(_infer_request_df_dec.get_tensor("coefs"));
-
-         //DfOutputReshapeMF forward
+         for (size_t f = 0; f < D; ++f)
          {
-
-            std::vector< int64_t > new_shape;
-            for (size_t i = 0; i < df_coefs.sizes().size(); i++)
+            const float* c = coefs + (t * D + f) * order * 2;
+            Complex sum{};
+            for (size_t n = 0; n < order; ++n)
             {
-               new_shape.push_back(df_coefs.size(i));
+               // tap n looks at frame t + n - lookahead
+               if (t + n < lookahead || t + n - lookahead >= T)
+               {
+                  continue;
+               }
+               const Complex s = source[(t + n - lookahead) * F + f];
+               sum += multiply(s, { c[2 * n], c[2 * n + 1] });
             }
-
-            new_shape[new_shape.size() - 1] = -1;
-            new_shape.push_back(2);
-
-            df_coefs = df_coefs.view(new_shape);
-            df_coefs = df_coefs.permute({ 0, 3, 1, 2, 4 });
+            enhanced[t * F + f] = sum;
          }
       }
-      else
+
+      if (_bDF3 && post_filter)
       {
-         throw std::runtime_error("not implemented run_df=false");
+         const float beta = 0.02f;
+         const float eps = 1e-12f;
+         const float pi = static_cast<float>(M_PI);
+         for (size_t i = 0; i < enhanced.size(); ++i)
+         {
+            float mask = std::abs(enhanced[i]) / (std::abs(spec[i]) + eps);
+            mask = std::min(std::max(mask, eps), 1.f);
+            const float mask_sin = mask * std::max(std::sin(pi * mask / 2), eps);
+            const float ratio = mask / mask_sin;
+            const float pf = (1 + beta) / (1 + beta * ratio * ratio);
+            enhanced[i] = { enhanced[i].real() * pf, enhanced[i].imag() * pf };
+         }
       }
 
-
-      using namespace torch::indexing;
-      auto spec_e = _df.forward(spec, df_coefs);
-
-      return spec_e;
+      return enhanced;
    }
-
-
 }

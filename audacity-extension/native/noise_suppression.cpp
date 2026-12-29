@@ -17,7 +17,6 @@
 #include <vector>
 
 #include <openvino/openvino.hpp>
-#include <torch/torch.h>
 
 #include "audio.h"
 #include "dispatch.h"
@@ -94,11 +93,10 @@ class NoiseSuppressionJob final : public Job
             return;
          }
          auto &input = *mInput->samples[channel];
-         auto tensor = torch::from_blob(input.data(), {1, static_cast<int64_t>(input.size())});
          const std::optional<float> attenuation =
             mAttenuation == 100.0 ? std::nullopt : std::optional<float>(static_cast<float>(mAttenuation));
          ProgressContext context{this, channel};
-         auto filtered = filter.filter(tensor, attenuation, 20.0F, mPostFilter, reportDeepFilterProgress, &context);
+         auto filtered = filter.filter(input.data(), input.size(), attenuation, 20.0F, mPostFilter, reportDeepFilterProgress, &context);
          if (!filtered)
          {
             return;
