@@ -18,11 +18,6 @@ IF "%OPENVINO_GENAI_DIR%"=="" (
     exit /b
 )
 
-IF "%LIBTORCH_DIR%"=="" (
-    echo LIBTORCH_DIR is not set. Exiting.
-    exit /b
-)
-
 IF "%AUDACITY_BUILD_CONFIG%"=="" (
     echo AUDACITY_BUILD_CONFIG is not set. Exiting.
     exit /b
@@ -46,7 +41,6 @@ set "audacity_ai_plugins_iss_path=%bat_path%audacity_ai_plugins.iss
 iscc /O+ %audacity_ai_plugins_iss_path% ^
   /DBUILD_FOLDER=%BUILD_FOLDER% ^
   /DOPENVINO_GENAI_DIR=%OPENVINO_GENAI_DIR% ^
-  /DLIBTORCH_DIR=%LIBTORCH_DIR% ^
   /DAUDACITY_BUILD_CONFIG=%AUDACITY_BUILD_CONFIG% ^
   /DAI_PLUGIN_VERSION=%AI_PLUGIN_VERSION% ^
   /DAI_PLUGIN_REPO_SOURCE_FOLDER=%AI_PLUGIN_REPO_SOURCE_FOLDER% ^

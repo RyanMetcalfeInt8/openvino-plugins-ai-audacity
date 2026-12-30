@@ -46,9 +46,6 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Source: "{#OPENVINO_GENAI_DIR}\runtime\bin\intel64\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Source: "{#OPENVINO_GENAI_DIR}\runtime\3rdparty\tbb\bin\*.dll"; DestDir: "{app}"; Flags: ignoreversion 
 
-; Libtorch
-Source: "{#LIBTORCH_DIR}\lib\*.dll"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
-
 ; Audacity module
 Source: "{#BUILD_FOLDER}\audacity-build\{#AUDACITY_BUILD_CONFIG}\modules\mod-openvino.dll"; DestDir: "{app}\modules"; Flags: ignoreversion
 

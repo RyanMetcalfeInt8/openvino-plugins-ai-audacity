@@ -7,7 +7,6 @@ IF NOT EXIST env.bat (
 
 call env.bat
 
-echo LIBTORCH_DIR=%LIBTORCH_DIR%
 echo OPENVINO_GENAI_DIR=%OPENVINO_GENAI_DIR%
 echo AUDACITY_CLONE_DIR=%AUDACITY_CLONE_DIR%
 echo BUILD_FOLDER=%BUILD_FOLDER%
@@ -20,11 +19,6 @@ echo Path=%Path%
 
 IF "%OPENVINO_GENAI_DIR%"=="" (
     echo OPENVINO_GENAI_DIR is not set. Exiting.
-    exit /b 1
-)
-
-IF "%LIBTORCH_DIR%"=="" (
-    echo LIBTORCH_DIR is not set. Exiting.
     exit /b 1
 )
 
@@ -55,10 +49,6 @@ set audacity_allow_conan_home_patch=%bat_path%audacity_allow_conan_home.patch
 
 :: Set up OpenVINO GenAI build environment.
 call %OPENVINO_GENAI_DIR%\setupvars.bat || exit /b 1
-
-:: Setup Libtorch end.
-set LIBTORCH_ROOTDIR=%LIBTORCH_DIR%
-set Path=%LIBTORCH_ROOTDIR%\lib;%Path%
 
 ::::::::::::::::::::::::::::::::::::::::::::
 :: Audacity  + OpenVINO AI Plugins build. ::
@@ -120,8 +110,16 @@ if defined Python3_ROOT_DIR (
     set Python3_ROOT_DIR_DEFINE=""
 )
 
+:: Voice Activity Detection for Speech-to-Text needs an OpenVINO GenAI with the (experimental) ov::genai::VAD API, which the
+:: released GenAI packages don't have yet. Off unless OPENVINO_GENAI_ENABLE_VAD=1 is set in the environment.
+set VAD_DEFINE=
+IF "%OPENVINO_GENAI_ENABLE_VAD%"=="1" (
+    echo Building with Voice Activity Detection support.
+    set VAD_DEFINE=-DOPENVINO_GENAI_ENABLE_VAD=ON
+)
+
 :: Run cmake
-cmake %AUDACITY_CLONE_DIR% -DCMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_NO_WARNINGS=TRUE -DAUDACITY_BUILD_LEVEL=%AUDACITY_BUILD_LEVEL% %Python3_ROOT_DIR_DEFINE% -DCMAKE_DISABLE_FIND_PACKAGE_MKL=TRUE -DCMAKE_DISABLE_FIND_PACKAGE_MKLDNN=TRUE -Daudacity_has_networking=ON || exit /b 1
+cmake %AUDACITY_CLONE_DIR% %VAD_DEFINE% -DCMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_NO_WARNINGS=TRUE -DAUDACITY_BUILD_LEVEL=%AUDACITY_BUILD_LEVEL% %Python3_ROOT_DIR_DEFINE% -DCMAKE_DISABLE_FIND_PACKAGE_MKL=TRUE -DCMAKE_DISABLE_FIND_PACKAGE_MKLDNN=TRUE -Daudacity_has_networking=ON || exit /b 1
 
 :: build it
 cmake --build . --config %AUDACITY_BUILD_CONFIG% || exit /b 1

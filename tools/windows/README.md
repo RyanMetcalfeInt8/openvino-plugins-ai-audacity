@@ -19,7 +19,7 @@ Here are some of the dependencies that you need to grab. If applicable, I'll als
   ```
 
   This batch script will:
-  1. Fetch required build dependencies like OpenVINO, LibTorch, OpenCL, etc.
+  1. Fetch required build dependencies like OpenVINO GenAI.
   2. Build everything
   3. Package it all up into an installer using Inno Setup.
 

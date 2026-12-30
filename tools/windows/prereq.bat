@@ -6,9 +6,6 @@ set "bat_path=%~dp0"
 :::::::::::::::::::::::::::::::::
 :: Package URL's and checksums ::
 :::::::::::::::::::::::::::::::::
-set LIBTORCH_PACKAGE_URL="https://download.pytorch.org/libtorch/cpu/libtorch-win-shared-with-deps-2.9.1%%%%2Bcpu.zip"
-set LIBTORCH_PACKAGE_256SUM=d97df5305942160020067b553243fc2845b83549a6fec27c7fdb7957a9aa4a23
-
 set OPENVINO_GENAI_PACKAGE_URL=https://storage.openvinotoolkit.org/repositories/openvino_genai/packages/2026.5.1/windows/openvino_genai_windows_2026.5.1.0_x86_64.zip
 set OPENVINO_GENAI_PACKAGE_256SUM=2b256746069443dacf4e90437ee824a6f0ae2a0ff691fefdda20f4df23aa3b64
 
@@ -21,17 +18,6 @@ set AUDACITY_REPO_CHECKOUT=release-3.7.9
 ::::::::::::::::::::::::::::::::::::::::::::::::
 :: Download, verify, and extract the packages ::
 ::::::::::::::::::::::::::::::::::::::::::::::::
-
-if not defined LIBTORCH_DIR (
-	call :DownloadVerifyExtract %LIBTORCH_PACKAGE_URL% %LIBTORCH_PACKAGE_256SUM% libtorch.zip
-	IF "!EXTRACTED_PACKAGE_PATH!"=="" (
-	echo Error in libtorch download routine..
-	exit /b
-	)
-	set LIBTORCH_DIR=!EXTRACTED_PACKAGE_PATH!
-) else (
-    echo Not downloading Libtorch, as LIBTORCH_DIR is defined by environment. LIBTORCH_DIR=%LIBTORCH_DIR%
-)
 
 if not defined OPENVINO_GENAI_DIR (
 	call :DownloadVerifyExtract %OPENVINO_GENAI_PACKAGE_URL% %OPENVINO_GENAI_PACKAGE_256SUM%
@@ -58,7 +44,7 @@ call "build_env\Scripts\activate"
 echo "installing conan"
 pip install conan
 
-call %bat_path%\set_env.bat %LIBTORCH_DIR% %OPENVINO_GENAI_DIR% audacity %CONAN_CACHE_PATH%
+call %bat_path%\set_env.bat %OPENVINO_GENAI_DIR% audacity %CONAN_CACHE_PATH%
 
 goto :eof
 
