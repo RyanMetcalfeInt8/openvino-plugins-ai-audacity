@@ -8,7 +8,7 @@
 #include <fstream>
 #include <vector>
 
-namespace openvino_audacity
+namespace ov_models
 {
 namespace
 {
@@ -174,4 +174,4 @@ std::string sha256File(const std::filesystem::path &path, const std::function<bo
    }
    return hash.finish();
 }
-} // namespace openvino_audacity
+} // namespace ov_models

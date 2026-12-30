@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "text_to_speech.h"
-#include "path_utils.h"
+#include "model_manager/path_utils.h"
 
 #include <algorithm>
 #include <cmath>

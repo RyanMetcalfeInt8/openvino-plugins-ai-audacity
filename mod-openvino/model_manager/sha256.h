@@ -10,7 +10,7 @@
 #include <functional>
 #include <string>
 
-namespace openvino_audacity
+namespace ov_models
 {
 // Portable SHA-256 (FIPS 180-4). The same code runs on every platform, so no OS crypto API is needed.
 class Sha256
@@ -37,4 +37,4 @@ std::string sha256Hex(const void *data, std::size_t size);
 // Hashes a file. progress(bytesHashed) is called after each chunk; returning false stops and makes the function
 // return an empty string. An unreadable file also gives an empty string.
 std::string sha256File(const std::filesystem::path &path, const std::function<bool(std::uint64_t)> &progress = {});
-} // namespace openvino_audacity
+} // namespace ov_models

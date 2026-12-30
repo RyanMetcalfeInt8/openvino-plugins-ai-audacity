@@ -1,4 +1,5 @@
 #include "OVModelManagerUI.h"
+#include "model_manager/http_client.h"
 #include "OpenVINOPluginPrefs.h"
 #include <algorithm>
 #include <thread>
@@ -187,10 +188,11 @@ ModelEntryPanel::ModelEntryPanel(wxWindow* parent, const std::string peffect, st
    installButton = new wxButton(this, wxID_ANY, model->installed ? "Installed" : "Install");
    const int installButtonMinWidth = GetTextExtent("Restart Required").x + 32;
    installButton->SetMinSize(wxSize(installButtonMinWidth, -1));
-#ifndef HAS_NETWORKING
    // if we don't have networking support, disable (grey-out) install button.
-   installButton->Enable(false);
-#endif
+   if (!ov_models::httpBackendAvailable())
+   {
+      installButton->Enable(false);
+   }
 
    sizer->Add(installButton, 0, wxALIGN_CENTER_VERTICAL);
 
@@ -241,18 +243,20 @@ void ModelEntryPanel::UpdateStatus() {
       installButton->SetLabelText("Update");
       installButton->Enable(true);
       installButton->SetToolTip("Installed model revision does not match this plugin build.");
-#ifndef HAS_NETWORKING
-      installButton->Enable(false);
-#endif
+      if (!ov_models::httpBackendAvailable())
+      {
+         installButton->Enable(false);
+      }
       return;
    }
 
    installButton->SetLabelText(model->installed ? "Installed" : "Install");
    installButton->Enable(!model->installed);
    installButton->SetToolTip({});
-#ifndef HAS_NETWORKING
-   installButton->Enable(false);
-#endif
+   if (!ov_models::httpBackendAvailable())
+   {
+      installButton->Enable(false);
+   }
 }
 
 void ModelEntryPanel::SetQueued() {
@@ -282,9 +286,10 @@ void ModelEntryPanel::SetFailed(const wxString& summary) {
    installButton->SetLabelText(model->update_available ? "Retry Update" : "Retry Install");
    installButton->Enable(!model->installed && !model->baseUrl.empty());
    installButton->SetToolTip(summary);
-#ifndef HAS_NETWORKING
-   installButton->Enable(false);
-#endif
+   if (!ov_models::httpBackendAvailable())
+   {
+      installButton->Enable(false);
+   }
 }
 
 void ModelEntryPanel::RefreshSizeLabel() {

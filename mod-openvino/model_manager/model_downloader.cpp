@@ -11,7 +11,7 @@
 
 #include "sha256.h"
 
-namespace openvino_audacity
+namespace ov_models
 {
 namespace
 {
@@ -368,7 +368,7 @@ class Installation
 
 ModelDownloader::ModelDownloader(HttpClient &http, InstallOptions options) : mHttp(http), mOptions(options) {}
 
-InstallResult ModelDownloader::install(const ModelDefinition &model, std::string_view root,
+InstallResult ModelDownloader::install(const manifest::ModelInfo &model, std::string_view root,
                                        const InstallProgressFn &progress)
 {
    return install(modelParts(model), root, progress);
@@ -387,4 +387,4 @@ InstallResult ModelDownloader::install(const std::vector<const manifest::ModelIn
       return {InstallStatus::Failed, exception.what()};
    }
 }
-} // namespace openvino_audacity
+} // namespace ov_models

@@ -22,14 +22,16 @@ add_library(openvino MODULE
     native/model_cards.h
     native/model_manager.cpp
     native/model_manager.h
-    native/model_downloader.cpp
-    native/model_downloader.h
-    native/http_client.cpp
-    native/http_client.h
-    native/sha256.cpp
-    native/sha256.h
+    ../mod-openvino/model_manager/http_client.cpp
+    ../mod-openvino/model_manager/http_client.h
+    ../mod-openvino/model_manager/model_downloader.cpp
+    ../mod-openvino/model_manager/model_downloader.h
+    ../mod-openvino/model_manager/model_store.cpp
+    ../mod-openvino/model_manager/model_store.h
+    ../mod-openvino/model_manager/path_utils.h
+    ../mod-openvino/model_manager/sha256.cpp
+    ../mod-openvino/model_manager/sha256.h
     native/native_object.h
-    native/path_utils.h
     native/noise_suppression.cpp
     native/noise_suppression.h
     native/super_resolution.cpp
@@ -73,9 +75,9 @@ add_library(openvino MODULE
 )
 
 # HTTP backend. WinHTTP on Windows; a libcurl backend (http_curl.cpp) can be added for Linux and macOS behind
-# the same HttpClient interface (see native/http_client.h and http_client.cpp).
+# the same HttpClient interface (see mod-openvino/model_manager/http_client.h and http_client.cpp).
 if(WIN32)
-    target_sources(openvino PRIVATE native/http_winhttp.cpp)
+    target_sources(openvino PRIVATE ../mod-openvino/model_manager/http_winhttp.cpp)
     target_link_libraries(openvino PRIVATE winhttp)
 endif()
 

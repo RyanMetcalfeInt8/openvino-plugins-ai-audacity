@@ -12,13 +12,15 @@
 #include <system_error>
 
 #include "dispatch.h"
-#include "http_client.h"
+#include "model_manager/http_client.h"
 #include "job.h"
 #include "model_cards.h"
-#include "model_downloader.h"
+#include "model_manager/model_downloader.h"
 
 namespace openvino_audacity
 {
+using namespace ov_models;
+
 namespace
 {
 namespace manifest = model_download_manifest;
@@ -113,7 +115,7 @@ class InstallJob final : public Job
 
       ModelDownloader downloader(*client);
       const InstallResult result = downloader.install(
-         mModel, mRoot,
+         *mModel.info, mRoot,
          [this](const InstallProgress &progress)
          {
             {

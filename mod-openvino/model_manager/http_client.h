@@ -9,7 +9,7 @@
 #include <memory>
 #include <string>
 
-namespace openvino_audacity
+namespace ov_models
 {
 // The only thing the model downloader needs from the network layer: fetch one HTTPS URL into a file,
 // optionally continuing a partial download. Backends (WinHTTP today, libcurl later) implement just this.
@@ -60,4 +60,7 @@ class HttpClient
 
 // The HTTP backend for this platform, or nullptr if the build has none.
 std::unique_ptr<HttpClient> makeHttpClient();
-} // namespace openvino_audacity
+
+// Whether this build has an HTTP backend at all (makeHttpClient() won't return nullptr for that reason).
+bool httpBackendAvailable();
+} // namespace ov_models

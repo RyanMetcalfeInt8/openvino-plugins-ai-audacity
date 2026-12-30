@@ -16,7 +16,7 @@
 #include <string>
 #include <vector>
 
-namespace openvino_audacity
+namespace ov_models
 {
 namespace
 {
@@ -557,4 +557,4 @@ std::unique_ptr<HttpClient> makeWinHttpClient()
 {
    return std::make_unique<WinHttpClient>();
 }
-} // namespace openvino_audacity
+} // namespace ov_models

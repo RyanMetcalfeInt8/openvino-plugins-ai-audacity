@@ -10,9 +10,9 @@
 #include <vector>
 
 #include "http_client.h"
-#include "model_catalog.h"
+#include "model_store.h"
 
-namespace openvino_audacity
+namespace ov_models
 {
 struct InstallProgress
 {
@@ -65,8 +65,9 @@ class ModelDownloader
  public:
    explicit ModelDownloader(HttpClient &http, InstallOptions options = {});
 
-   // Installs a catalog model, including the files of its dependencies.
-   InstallResult install(const ModelDefinition &model, std::string_view root, const InstallProgressFn &progress = {});
+   // Installs a manifest model, including the files of its dependencies.
+   InstallResult install(const model_download_manifest::ModelInfo &model, std::string_view root,
+                         const InstallProgressFn &progress = {});
 
    // Installs explicit manifest entries (dependencies first). The overload above uses this.
    InstallResult install(const std::vector<const model_download_manifest::ModelInfo *> &parts, std::string_view root,
@@ -76,4 +77,4 @@ class ModelDownloader
    HttpClient &mHttp;
    InstallOptions mOptions;
 };
-} // namespace openvino_audacity
+} // namespace ov_models

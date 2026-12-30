@@ -3,12 +3,21 @@
 
 #include "http_client.h"
 
-namespace openvino_audacity
+namespace ov_models
 {
 #if defined(_WIN32)
 std::unique_ptr<HttpClient> makeWinHttpClient(); // http_winhttp.cpp
 #endif
 // Future: std::unique_ptr<HttpClient> makeCurlClient(); // http_curl.cpp, for Linux and macOS
+
+bool httpBackendAvailable()
+{
+#if defined(_WIN32)
+   return true;
+#else
+   return false;
+#endif
+}
 
 std::unique_ptr<HttpClient> makeHttpClient()
 {
@@ -18,4 +27,4 @@ std::unique_ptr<HttpClient> makeHttpClient()
    return nullptr;
 #endif
 }
-} // namespace openvino_audacity
+} // namespace ov_models

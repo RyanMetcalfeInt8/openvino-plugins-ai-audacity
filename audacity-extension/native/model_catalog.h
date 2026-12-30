@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "model_download_manifest_info.h"
+#include "model_manager/model_store.h"
 
 namespace openvino_audacity
 {
@@ -41,30 +42,22 @@ const ModelDefinition *findModel(std::string_view token);
 std::vector<const ModelDefinition *> knownModels(std::string_view effect);
 
 // The manifest entries that make up a model, in install order: its dependencies first, then the model itself.
-// Each entry has its own folder (relative_path), URL, and file list.
 std::vector<const model_download_manifest::ModelInfo *> modelParts(const ModelDefinition &definition);
 
 // The files of a model (including those of its dependencies) that are missing or have the wrong size
 // under the given model root. Empty means the model is completely installed.
 std::vector<std::string> missingFiles(const ModelDefinition &definition, std::string_view root);
 
-// Revision stamps. Every installed part of a model has a file ".ov_model_revision" ("revision=<value>") in its folder,
-// written after its files were verified. It holds the manifest's revision (normally the Hugging Face commit the files
-// come from). Files that are all present but carry no stamp, or another revision than this build expects, are
-// "outdated": they are not offered to the effects until they are installed again, which only downloads files whose
-// checksum differs. The file name and format are the same as in the AU3 plugins, so both share model folders.
-std::string_view revisionStampName();
-std::string installedRevision(const model_download_manifest::ModelInfo &part, std::string_view root); // "" if none
-bool revisionCurrent(const model_download_manifest::ModelInfo &part, std::string_view root);
-// Returns an error message, empty on success. Does nothing for a part without a revision.
-std::string writeRevisionStamp(const model_download_manifest::ModelInfo &part, std::string_view root);
-// All files present, but a stamp is missing or differs.
+// All files present, but a revision stamp is missing or differs. (The stamps themselves, the file name and the format are
+// the same as in the AU3 plugins, so both share model folders: see model_manager/model_store.h.)
 bool isOutdated(const ModelDefinition &definition, std::string_view root);
 
-// Development aid: environment variable OPENVINO_AI_SKIP_MODEL_CHECKS (any value but "" or "0"; the older name
-// OPENVINO_AI_SKIP_MODEL_SIZE_CHECK works too) makes the file sizes and revision stamps be ignored, so that a
-// re-exported model can be tried out by copying its files over the installed ones.
-bool modelChecksDisabled();
+// Revision stamps and the development switch OPENVINO_AI_SKIP_MODEL_CHECKS, for the callers that use them directly.
+using ov_models::installedRevision;
+using ov_models::modelChecksDisabled;
+using ov_models::revisionCurrent;
+using ov_models::revisionStampName;
+using ov_models::writeRevisionStamp;
 
 // The models of an effect that are completely installed (and up to date) under the model root.
 std::vector<InstalledModel> installedModels(std::string_view effect, std::string_view root);

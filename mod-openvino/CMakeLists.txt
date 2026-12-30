@@ -100,6 +100,15 @@ set( SOURCES
       OVModelManager.h
       OVModelManager.cpp
       OVModelManagerPopulation.cpp
+      model_manager/http_client.cpp
+      model_manager/http_client.h
+      model_manager/model_downloader.cpp
+      model_manager/model_downloader.h
+      model_manager/model_store.cpp
+      model_manager/model_store.h
+      model_manager/path_utils.h
+      model_manager/sha256.cpp
+      model_manager/sha256.h
       model_download_manifest_info.h
       model_md_card_info.h
 )
@@ -107,15 +116,16 @@ set( SOURCES
 set( LIBRARIES
    PRIVATE
       Audacity
-      lib-crypto
       openvino::runtime
       openvino::genai
 )
 
-if( audacity_has_networking )
-   list(APPEND LIBRARIES lib-network-manager)
-else()
-   message(WARNING "Audacity is building without network support. The model manager will not have the ability to download models.")
+# Model downloads use the same HTTP backend as the Audacity 4 extension (model_manager/http_client.h): WinHTTP on Windows,
+# not Audacity's lib-network-manager. Other platforms have no backend yet, and the Model Manager's install button is
+# disabled there (models can be copied into the model folder by hand).
+if(WIN32)
+   list(APPEND SOURCES model_manager/http_winhttp.cpp)
+   list(APPEND LIBRARIES winhttp)
 endif()
 
 audacity_module( ${TARGET} "${SOURCES}" "${LIBRARIES}" "" "" )
