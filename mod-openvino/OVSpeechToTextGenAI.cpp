@@ -41,7 +41,10 @@
 
 #include <openvino/openvino.hpp>
 #include "openvino/genai/automatic_speech_recognition/pipeline.hpp"
+#ifdef OPENVINO_GENAI_ENABLE_VAD
+// Experimental OpenVINO GenAI API, not in every GenAI build. See OPENVINO_GENAI_ENABLE_VAD in CMakeLists.txt.
 #include "openvino/genai/automatic_speech_recognition/voice_activity_detector.hpp"
+#endif
 
 #include "OVModelManagerUI.h"
 
@@ -559,12 +562,15 @@ private:
 // or an empty string if none are installed.
 std::string FindInstalledVadModelPath()
 {
+#ifdef OPENVINO_GENAI_ENABLE_VAD
    auto collection = OVModelManager::instance().GetModelCollection(OVModelManager::VadName());
    for (const auto& model_info : collection->models) {
       if (model_info && model_info->installed) {
          return model_info->installation_path;
       }
    }
+#endif
+   // Without VAD support in the build, this acts as if no VAD model is installed (the UI greys out the VAD check box).
    return {};
 }
 
@@ -598,6 +604,7 @@ std::vector<AsrLabelEntry> RunAsrWholeSelection(
    return entries;
 }
 
+#ifdef OPENVINO_GENAI_ENABLE_VAD
 // Run VAD over the audio, then transcribe each detected speech segment separately. Labels come
 // exclusively from the VAD timestamps. (config.return_timestamps should be false)
 std::vector<AsrLabelEntry> RunAsrWithVad(
@@ -659,6 +666,7 @@ std::vector<AsrLabelEntry> RunAsrWithVad(
 
    return entries;
 }
+#endif // OPENVINO_GENAI_ENABLE_VAD
 
 } // anonymous namespace
 
@@ -787,6 +795,7 @@ bool EffectOVSpeechToTextGenAI::Transcribe(std::vector<float>& mono_samples, Lab
    mProgMessage = "Running Speech-to-Text using OpenVINO";
 
    std::function< std::vector<AsrLabelEntry>() > run_task;
+#ifdef OPENVINO_GENAI_ENABLE_VAD
    if (mUseVad)
    {
       auto vad_model_path = FindInstalledVadModelPath();
@@ -806,6 +815,12 @@ bool EffectOVSpeechToTextGenAI::Transcribe(std::vector<float>& mono_samples, Lab
       };
    }
    else
+#else
+   if (mUseVad)
+   {
+      throw std::runtime_error("Voice Activity Detection is not supported by this build.");
+   }
+#endif
    {
       config.return_timestamps = true;
 

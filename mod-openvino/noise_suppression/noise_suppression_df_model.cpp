@@ -20,16 +20,13 @@ bool NoiseSuppressionDFModel::run(std::shared_ptr<WaveChannel> pChannel, sampleC
       throw std::runtime_error("Unable to get " + std::to_string(total_samples) + " samples.");
    }
 
-   torch::Tensor input_wav_tensor = torch::from_blob(entire_input.get(), { 1, (int64_t)total_samples });
-
-
    std::optional<float> atten_lim;
    if (_atten_limit != 100.f)
    {
       atten_lim = _atten_limit;
    }
 
-   auto wav = _df->filter(input_wav_tensor, atten_lim, 20, _bDF3_post_filter, callback, callback_user);
+   auto wav = _df->filter(entire_input.get(), total_samples, atten_lim, 20, _bDF3_post_filter, callback, callback_user);
 
    if (!wav)
    {

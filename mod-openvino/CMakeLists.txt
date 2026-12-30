@@ -6,20 +6,18 @@ set( TARGET mod-openvino )
 find_package(OpenVINO REQUIRED COMPONENTS Runtime)
 find_package(OpenVINOGenAI REQUIRED)
 
-message("ENV LIBTORCH_ROOTDIR = $ENV{LIBTORCH_ROOTDIR}")
-
-set(LIBTORCH_ROOTDIR $ENV{LIBTORCH_ROOTDIR})
-
-set(CMAKE_PREFIX_PATH "${LIBTORCH_ROOTDIR}/share/cmake/Torch")
-
-find_package(Torch REQUIRED)
-message("torch libraries = ${TORCH_LIBRARIES}")
+# Voice Activity Detection for Speech-to-Text uses an experimental OpenVINO GenAI API (ov::genai::VAD) that is not in the
+# released or nightly GenAI builds yet. Off by default: the VAD code isn't compiled and the dialog greys out the VAD check
+# box. Turn it on with a GenAI build that has openvino/genai/automatic_speech_recognition/voice_activity_detector.hpp.
+option(OPENVINO_GENAI_ENABLE_VAD "Build Voice Activity Detection support (needs an OpenVINO GenAI with the VAD API)" OFF)
 
 #for musicgen
 #whether ITT is enabled or not, include ittutils.
 # This allows the project source files to unconditionally include <ittutils.h>
 # That header file will implement the preprocessor logic to *actually* enable ITT or not.
 include_directories( ittutils )
+# the shared core includes its headers as <dsp/stft.h>, relative to this folder
+include_directories( ${CMAKE_CURRENT_SOURCE_DIR} )
 
 set( NOISE_SUPPRESSION_SOURCES
       OVNoiseSuppression.cpp
@@ -31,8 +29,6 @@ set( NOISE_SUPPRESSION_SOURCES
       noise_suppression/noise_suppression_df_model.cpp
       noise_suppression/deepfilternet/deepfilter.cpp
       noise_suppression/deepfilternet/deepfilter.h
-      noise_suppression/deepfilternet/multiframe.h
-      noise_suppression/deepfilternet/multiframe.cpp
       noise_suppression/deepfilternet/dfnet_model.h
       noise_suppression/deepfilternet/dfnet_model.cpp
 )
@@ -74,6 +70,9 @@ set( SOURCES
       ${AUDIO_SR_SOURCES}
       ${DEMIX_SOURCES}
       utils/openvino_utils.h
+      dsp/fft.h
+      dsp/iir.h
+      dsp/stft.h
       OVDemixerEffect.cpp
       OVDemixerEffect.h
       OVMusicSeparation.cpp
@@ -105,7 +104,6 @@ set( LIBRARIES
       lib-crypto
       openvino::runtime
       openvino::genai
-      ${TORCH_LIBRARIES}
 )
 
 if( audacity_has_networking )
@@ -115,6 +113,10 @@ else()
 endif()
 
 audacity_module( ${TARGET} "${SOURCES}" "${LIBRARIES}" "" "" )
+
+if(OPENVINO_GENAI_ENABLE_VAD)
+   target_compile_definitions(${TARGET} PRIVATE OPENVINO_GENAI_ENABLE_VAD=1)
+endif()
 
 if(MSVC)
    target_compile_options(${TARGET} PRIVATE

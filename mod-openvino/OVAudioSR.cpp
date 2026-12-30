@@ -18,7 +18,6 @@
 #include "LoadEffects.h"
 #include "audio_sr.h"
 
-#include "Biquad.h"
 
 #include <wx/intl.h>
 #include <wx/valgen.h>
@@ -379,59 +378,6 @@ bool EffectOVAudioSR::StepComplete(int ith_step)
    return true;
 }
 
-static inline std::shared_ptr<std::vector<float>> sos_lowpass_filter(float *pIn, size_t nsamples, double cutoff, double fs)
-{
-   std::cout << "sos_lowpass_filter called with cutoff=" << cutoff << std::endl;
-
-   const int order = 8;
-
-   const double nyquist = fs / 2.0;
-
-   auto biquad = Biquad::CalcButterworthFilter(order, nyquist, cutoff, Biquad::kLowPass);
-
-   for (int iPair = 0; iPair < ((order + 1) / 2); iPair++)
-   {
-      biquad[iPair].Reset();
-   }
-
-   auto output = std::make_shared< std::vector< float > >(nsamples);
-
-   //forward pass.
-   {
-      float* ibuf = pIn;
-      float* obuf = output->data();
-      for (int iPair = 0; iPair < ((order + 1) / 2); iPair++)
-      {
-         biquad[iPair].Process(ibuf, obuf, (int)nsamples);
-         ibuf = obuf;
-      }
-   }
-
-   //reverse pass
-   std::reverse(output->begin(), output->end());
-
-   for (int iPair = 0; iPair < ((order + 1) / 2); iPair++)
-   {
-      biquad[iPair].Reset();
-   }
-
-   {
-      float* obuf = output->data();
-      float* ibuf = obuf;
-      for (int iPair = 0; iPair < ((order + 1) / 2); iPair++)
-      {
-         biquad[iPair].Process(ibuf, obuf, nsamples);
-         ibuf = obuf;
-      }
-   }
-
-   //reverse it back
-   std::reverse(output->begin(), output->end());
-
-   return output;
-}
-
-
 static inline double calc_rms( float *pSamples, size_t nsamples )
 {
    double sumOfSquares = 0.0;
@@ -446,70 +392,12 @@ static inline double calc_rms( float *pSamples, size_t nsamples )
    return rms;
 }
 
-static inline std::shared_ptr< std::vector<float> > normalize_pad_lowpass(float* pInput, size_t nsamples, WaveTrack::Holder pTrack, std::shared_ptr<ov_audiosr::AudioSR> audioSR, ov_audiosr::Batch& batch)
-{
-   audioSR->normalize_and_pad(pInput, nsamples, batch);
-
-   // Take the normalized waveform, and apply a lowpass filter to it, using the cutoff.
-   // START OF LOWPASS FILTER
-   float* pNormalizedWaveform = batch.waveform.data_ptr<float>();
-
-   int64_t npadded_samples = batch.waveform.size(-1);
-
-   // uncomment following 3 lines for certain kinds of testing where we don't want to actually apply lowpass routine.
-   //std::shared_ptr<std::vector<float>> orig_waveform = std::make_shared< std::vector<float> >(npadded_samples);
-   //std::memcpy(orig_waveform->data(), pNormalizedWaveform, npadded_samples * sizeof(float));
-   //return orig_waveform;
-
-   // We need to apply a lowpass filter to the normalized.
-   auto filtered = sos_lowpass_filter(pNormalizedWaveform, npadded_samples, batch.cutoff_freq, 48000.0);
-
-   auto pTmpTrack = pTrack->EmptyCopy();
-   pTmpTrack->MakeMono();
-
-   auto iter =
-      pTmpTrack->Channels().begin();
-
-   auto& tmpLeft = **iter++;
-   tmpLeft.Append((samplePtr)filtered->data(), floatSample, npadded_samples);
-
-   pTmpTrack->Flush();
-
-   //apply a hard lowpass filter.
-   const double nyquist = 48000.0 / 2.0;
-   double lowpass_ratio = batch.cutoff_freq / nyquist;
-
-   int fs_down = int(lowpass_ratio * 48000.0);
-
-   std::cout << "Resamping to " << fs_down << " hz." << std::endl;
-   // downsample
-   pTmpTrack->Resample(fs_down);
-
-   std::cout << "Resamping back to " << 48000 << " hz." << std::endl;
-   // and upsample
-   pTmpTrack->Resample(48000);
-
-   auto pChannel = pTmpTrack->GetChannel(0);
-
-   if (!pChannel->GetFloats(filtered->data(), 0, npadded_samples))
-   {
-      throw std::runtime_error("normalize_pad_lowpass: GetFloats() failed for " +
-         std::to_string(npadded_samples) + " samples");
-   }
-
-   auto filtered_again = sos_lowpass_filter(filtered->data(), npadded_samples, batch.cutoff_freq, 48000.0);
-
-   return filtered_again;
-}
-
 struct OVAudioSRIntermediate
 {
    //stage 1
    double input_rms;
 
    ov_audiosr::Batch batch;
-   std::shared_ptr< std::vector<float> > lowpass_filtered;
-
    std::shared_ptr<ov_audiosr::AudioSR> audioSR;
 
    std::shared_ptr< ov_audiosr::AudioSR::AudioSRIntermediate > intermediate;
@@ -519,7 +407,7 @@ struct OVAudioSRIntermediate
 
 };
 
-static std::shared_ptr< OVAudioSRIntermediate > run_audiosr_stage1(float* pInput, size_t nsamples, WaveTrack::Holder pTrack, std::shared_ptr<ov_audiosr::AudioSR> audioSR, int64_t seed)
+static std::shared_ptr< OVAudioSRIntermediate > run_audiosr_stage1(float* pInput, size_t nsamples, std::shared_ptr<ov_audiosr::AudioSR> audioSR, int64_t seed)
 {
    try
    {
@@ -527,8 +415,8 @@ static std::shared_ptr< OVAudioSRIntermediate > run_audiosr_stage1(float* pInput
       intermediate->audioSR = audioSR;
       intermediate->seed = seed;
       intermediate->input_rms = calc_rms(pInput, nsamples);
-      intermediate->lowpass_filtered = normalize_pad_lowpass(pInput, nsamples, pTrack, intermediate->audioSR, intermediate->batch);
-      intermediate->batch.waveform_lowpass = torch::from_blob((void*)intermediate->lowpass_filtered->data(), { 1, static_cast<long>(intermediate->lowpass_filtered->size()) }, torch::kFloat);
+      // normalize, pad, and lowpass filter (AudioSR's own Butterworth + hard lowpass) the chunk
+      intermediate->batch = audioSR->normalize_and_pad(pInput, nsamples);
       intermediate->intermediate = audioSR->run_audio_sr_stage1(intermediate->batch, seed);
       return intermediate;
    }
@@ -538,9 +426,9 @@ static std::shared_ptr< OVAudioSRIntermediate > run_audiosr_stage1(float* pInput
    }
 }
 
-static std::future< std::shared_ptr< OVAudioSRIntermediate >> run_audiosr_stage1_async(float* pInput, size_t nsamples, WaveTrack::Holder pTrack, std::shared_ptr<ov_audiosr::AudioSR> audioSR, int64_t seed)
+static std::future< std::shared_ptr< OVAudioSRIntermediate >> run_audiosr_stage1_async(float* pInput, size_t nsamples, std::shared_ptr<ov_audiosr::AudioSR> audioSR, int64_t seed)
 {
-   return std::async(std::launch::async, run_audiosr_stage1, pInput, nsamples, pTrack, audioSR, seed);
+   return std::async(std::launch::async, run_audiosr_stage1, pInput, nsamples, audioSR, seed);
 }
 
 static std::shared_ptr< OVAudioSRIntermediate > run_audiosr_stage2(std::shared_ptr< OVAudioSRIntermediate > intermediate, double unconditional_guidance_scale = 3.5, int ddim_steps = 50, std::optional< ov_audiosr::CallbackParams > callback_params = {})
@@ -561,13 +449,13 @@ static std::future< std::shared_ptr< OVAudioSRIntermediate >> run_audiosr_stage2
    return std::async(std::launch::async, run_audiosr_stage2, intermediate, unconditional_guidance_scale, ddim_steps, callback_params);
 }
 
-static torch::Tensor run_audiosr_stage3(std::shared_ptr< OVAudioSRIntermediate > intermediate)
+static std::vector<float> run_audiosr_stage3(std::shared_ptr< OVAudioSRIntermediate > intermediate)
 {
    auto ret = intermediate->audioSR->run_audio_sr_stage3(intermediate->intermediate, intermediate->batch);
    return ret;
 }
 
-static std::future< torch::Tensor > run_audiosr_stage3_async(std::shared_ptr< OVAudioSRIntermediate > intermediate)
+static std::future< std::vector<float> > run_audiosr_stage3_async(std::shared_ptr< OVAudioSRIntermediate > intermediate)
 {
    return std::async(std::launch::async, run_audiosr_stage3, intermediate);
 }
@@ -652,7 +540,6 @@ bool EffectOVAudioSR::Process(EffectInstance&, EffectSettings&)
          std::cout << "decoder_device = " << decoder_device << std::endl;
 
          config.first_stage_encoder_device = encoder_device;
-         config.vae_feature_extract_device = encoder_device;
          config.ddpm__device = ddpm_device;
          config.vocoder_device = decoder_device;
 
@@ -679,7 +566,6 @@ bool EffectOVAudioSR::Process(EffectInstance&, EffectSettings&)
             auto current_config = _audioSR->config();
 
             if (current_config.first_stage_encoder_device != config.first_stage_encoder_device ||
-               current_config.vae_feature_extract_device != config.vae_feature_extract_device ||
                current_config.ddpm__device != config.ddpm__device ||
                current_config.vocoder_device != config.vocoder_device ||
                current_config.model_selection != config.model_selection
@@ -710,7 +596,7 @@ bool EffectOVAudioSR::Process(EffectInstance&, EffectSettings&)
                else
                {
                   _audioSR = std::make_shared< ov_audiosr::AudioSR >(model_folder,
-                     config.first_stage_encoder_device, config.vae_feature_extract_device, config.ddpm__device, config.vocoder_device, config.model_selection, config.chunk_size, cache_path);
+                     config.first_stage_encoder_device, config.ddpm__device, config.vocoder_device, config.model_selection, config.chunk_size, cache_path);
                }
             });
 
@@ -997,7 +883,7 @@ bool EffectOVAudioSR::Process(EffectInstance&, EffectSettings&)
                            size_t nsamples = segments[0].second;
 
                            float* pInput = entire_input.get() + offset;
-                           intermediate_fut[0] = run_audiosr_stage1_async(pInput, nsamples, pTrack, _audioSR, seed);
+                           intermediate_fut[0] = run_audiosr_stage1_async(pInput, nsamples, _audioSR, seed);
                         }
 
                         //wait for first stage1 to complete.
@@ -1013,7 +899,7 @@ bool EffectOVAudioSR::Process(EffectInstance&, EffectSettings&)
                            size_t nsamples = segments[1].second;
 
                            float* pInput = entire_input.get() + offset;
-                           intermediate_fut[1] = run_audiosr_stage1_async(pInput, nsamples, pTrack, _audioSR, seed);
+                           intermediate_fut[1] = run_audiosr_stage1_async(pInput, nsamples, _audioSR, seed);
                         }
 
                         //wait for both to complete.
@@ -1052,7 +938,7 @@ bool EffectOVAudioSR::Process(EffectInstance&, EffectSettings&)
                               size_t nsamples = segments[segmenti + 2].second;
 
                               float* pInput = entire_input.get() + offset;
-                              intermediate_fut[stage_1_index] = run_audiosr_stage1_async(pInput, nsamples, pTrack, _audioSR, seed);
+                              intermediate_fut[stage_1_index] = run_audiosr_stage1_async(pInput, nsamples, _audioSR, seed);
                            }
 
                            //wait for all to complete
@@ -1087,14 +973,14 @@ bool EffectOVAudioSR::Process(EffectInstance&, EffectSettings&)
                            size_t offset = segments[segmenti].first;
                            size_t nsamples = segments[segmenti].second;
 
-                           auto output_rms = calc_rms((float*)waveform_sr.data_ptr(), nsamples);
+                           auto output_rms = calc_rms(waveform_sr.data(), nsamples);
 
                            float ratio = input_rms / output_rms;
 
                            if(mbNormalizeOutputRMS)
                            {
                               //normalize loudness back to original RMS
-                              float* pSamples = (float*)waveform_sr.data_ptr();
+                              float* pSamples = waveform_sr.data();
                               for (size_t si = 0; si < nsamples; si++)
                               {
                                  pSamples[si] *= ratio;
@@ -1104,12 +990,12 @@ bool EffectOVAudioSR::Process(EffectInstance&, EffectSettings&)
                            //first (or only) segment. No crossfade for this one.
                            if (segmenti == 0)
                            {
-                              std::memcpy(out->data() + offset, waveform_sr.data_ptr(), nsamples * sizeof(float));
+                              std::memcpy(out->data() + offset, waveform_sr.data(), nsamples * sizeof(float));
                            }
                            else
                            {
                               float* pOutputCrossfadeStart = out->data() + offset;
-                              float* pNewWaveform = (float*)waveform_sr.data_ptr();
+                              float* pNewWaveform = waveform_sr.data();
 
                               auto crossfade_samples = std::min(overlap_samples, nsamples);
                               std::cout << "cross-fading " << crossfade_samples << " samples..." << std::endl;
