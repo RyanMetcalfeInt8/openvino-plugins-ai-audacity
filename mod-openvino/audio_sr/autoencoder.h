@@ -34,6 +34,7 @@ namespace ov_audiosr
       ov::InferRequest _decoder_infer;
 
       size_t _latent_size = 0;
+      int _mel_frames() const;
 
       void _init_audiosr_encoder();
       void _init_quant_conv();

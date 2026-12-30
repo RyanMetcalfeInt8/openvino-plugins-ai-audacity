@@ -8,6 +8,11 @@
 namespace ov_audiosr
 {
 
+   int AutoEncoder::_mel_frames() const
+   {
+      return _config->chunk_size == AudioSRModelChunkSize::FIVE_SEC ? 512 : 1024;
+   }
+
    void AutoEncoder::_init_audiosr_encoder()
    {
       auto& core = _config->core;
@@ -15,10 +20,9 @@ namespace ov_audiosr
       auto modelpath = FullPath(_config->model_folder, "audiosr_encoder" MODEL_FILE_EXT);
       std::shared_ptr<ov::Model> model = core.read_model(modelpath);
 
-      if (_config->chunk_size == AudioSRModelChunkSize::FIVE_SEC)
-      {
-         model->reshape({ 1,1,512,256 });
-      }
+      // Always reshaped (also for the 10.24 s chunk): the IRs of the current export have a dynamic time axis, the old ones
+      // a fixed 10.24 s one (where the 10.24 s reshape is a no-op).
+      model->reshape({ 1,1,_mel_frames(),256 });
 
       auto compiledModel = core.compile_model(model, _config->first_stage_encoder_device);
       _encoder_infer = compiledModel.create_infer_request();
@@ -31,10 +35,7 @@ namespace ov_audiosr
       auto modelpath = FullPath(_config->model_folder, "quant_conv" MODEL_FILE_EXT);
       std::shared_ptr<ov::Model> model = core.read_model(modelpath);
 
-      if (_config->chunk_size == AudioSRModelChunkSize::FIVE_SEC)
-      {
-         model->reshape({ 1,32,64,32 });
-      }
+      model->reshape({ 1,32,_mel_frames() / 8,32 });
 
       auto compiledModel = core.compile_model(model, _config->first_stage_encoder_device);
       _quant_conv_infer = compiledModel.create_infer_request();
@@ -50,10 +51,7 @@ namespace ov_audiosr
       auto modelpath = FullPath(_config->model_folder, "post_quant_conv" MODEL_FILE_EXT);
       std::shared_ptr<ov::Model> model = core.read_model(modelpath);
 
-      if (_config->chunk_size == AudioSRModelChunkSize::FIVE_SEC)
-      {
-         model->reshape({ 1,16,64,32 });
-      }
+      model->reshape({ 1,16,_mel_frames() / 8,32 });
 
       auto compiledModel = core.compile_model(model, _config->first_stage_encoder_device);
       _post_quant_conv = compiledModel.create_infer_request();
@@ -67,12 +65,9 @@ namespace ov_audiosr
 
       std::shared_ptr<ov::Model> model = core.read_model(modelpath);
 
-      if (_config->chunk_size == AudioSRModelChunkSize::FIVE_SEC)
-      {
-         std::map<ov::Output<ov::Node>, ov::PartialShape> port_to_shape;
-         port_to_shape[model->input("z")] = { 1,16,64,32 };
-         model->reshape(port_to_shape);
-      }
+      std::map<ov::Output<ov::Node>, ov::PartialShape> port_to_shape;
+      port_to_shape[model->input("z")] = { 1,16,_mel_frames() / 8,32 };
+      model->reshape(port_to_shape);
 
       auto compiledModel = core.compile_model(model, _config->first_stage_encoder_device);
       _decoder_infer = compiledModel.create_infer_request();

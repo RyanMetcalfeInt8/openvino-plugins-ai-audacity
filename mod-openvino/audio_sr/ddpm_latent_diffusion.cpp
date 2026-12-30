@@ -31,14 +31,14 @@ namespace ov_audiosr
       auto xml_name = FullPath(model_folder, "ddpm.xml");
       std::shared_ptr<ov::Model> model = core.read_model(xml_name);
 
-      if (_config->chunk_size == AudioSRModelChunkSize::FIVE_SEC)
-      {
-         std::map<ov::Output<ov::Node>, ov::PartialShape> port_to_shape;
-         port_to_shape[model->input("x_noisy")] = { 1,16,64,32 };
-         port_to_shape[model->input("t")] = { 1 };
-         port_to_shape[model->input("cond")] = { 1,16,64,32 };
-         model->reshape(port_to_shape);
-      }
+      // Always reshaped (also for the 10.24 s chunk): the IRs of the current export have a dynamic time axis, the old ones
+      // a fixed 10.24 s one (where the 10.24 s reshape is a no-op).
+      const int latent_frames = _config->chunk_size == AudioSRModelChunkSize::FIVE_SEC ? 64 : 128;
+      std::map<ov::Output<ov::Node>, ov::PartialShape> port_to_shape;
+      port_to_shape[model->input("x_noisy")] = { 1,16,latent_frames,32 };
+      port_to_shape[model->input("t")] = { 1 };
+      port_to_shape[model->input("cond")] = { 1,16,latent_frames,32 };
+      model->reshape(port_to_shape);
 
       auto compiledModel = core.compile_model(model, _config->ddpm__device);
       _ddpm_infer = compiledModel.create_infer_request();
@@ -51,10 +51,7 @@ namespace ov_audiosr
       auto modelpath = FullPath(_config->model_folder, "vocoder.xml");
       std::shared_ptr<ov::Model> model = core.read_model(modelpath);
 
-      if (_config->chunk_size == AudioSRModelChunkSize::FIVE_SEC)
-      {
-         model->reshape({ 1,256,512 });
-      }
+      model->reshape({ 1,256,_config->chunk_size == AudioSRModelChunkSize::FIVE_SEC ? 512 : 1024 });
 
       auto compiledModel = core.compile_model(model, _config->vocoder_device);
       _vocoder_infer = compiledModel.create_infer_request();
