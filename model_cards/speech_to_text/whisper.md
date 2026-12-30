@@ -45,7 +45,7 @@ A *distilled* (756M parameter) version of the **large-v3** model, which can prod
 **Best for**: Professional *english* transcription where maximum accuracy is essential.  
  
 ## How to use
-There is some documentation [here](https://github.com/intel/openvino-plugins-ai-audacity/tree/main/doc/feature_doc/whisper_transcription) about how to use these plugins.
+There is some documentation [here](https://github.com/intel/openvino-plugins-ai-audacity/tree/main/doc/feature_doc/speech_to_text) about how to use these plugins.
 
 ## OpenVINO Speech-to-Text collection
 

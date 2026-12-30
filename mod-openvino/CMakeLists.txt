@@ -84,8 +84,8 @@ set( SOURCES
       OVMusicRestoration.h
       OVTextToSpeechGenAI.cpp
       OVTextToSpeechGenAI.h
-      OVWhisperTranscriptionGenAI.cpp
-      OVWhisperTranscriptionGenAI.h
+      OVSpeechToTextGenAI.cpp
+      OVSpeechToTextGenAI.h
       OpenVINO.cpp
       OpenVINOPluginPrefs.h
       OpenVINOPluginPrefs.cpp
@@ -95,12 +95,14 @@ set( SOURCES
       OVModelManager.h
       OVModelManager.cpp
       OVModelManagerPopulation.cpp
+      model_download_manifest_info.h
       model_md_card_info.h
 )
 
 set( LIBRARIES
    PRIVATE
       Audacity
+      lib-crypto
       openvino::runtime
       openvino::genai
       ${TORCH_LIBRARIES}

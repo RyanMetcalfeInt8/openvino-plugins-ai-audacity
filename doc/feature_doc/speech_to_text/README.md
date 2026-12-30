@@ -1,4 +1,4 @@
-# OpenVINO™ Whisper Transcription :microphone:
+# OpenVINO™ Speech-to-Text :microphone:
 
 This feature performs speech transcription or translation for a mono or stereo track, producing a label track.
 
