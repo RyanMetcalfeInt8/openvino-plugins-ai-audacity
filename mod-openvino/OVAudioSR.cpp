@@ -17,6 +17,7 @@
 #include "TimeWarper.h"
 #include "LoadEffects.h"
 #include "audio_sr.h"
+#include "audiosr_runner.h"
 
 
 #include <wx/intl.h>
@@ -376,88 +377,6 @@ bool EffectOVAudioSR::StepComplete(int ith_step)
    }
 
    return true;
-}
-
-static inline double calc_rms( float *pSamples, size_t nsamples )
-{
-   double sumOfSquares = 0.0;
-   for (int i = 0; i < nsamples; i++)
-   {
-      float sample = pSamples[i];
-      sumOfSquares += sample * sample; // Square each sample
-   }
-
-   double meanOfSquares = sumOfSquares / nsamples;
-   double rms = std::sqrt(meanOfSquares);
-   return rms;
-}
-
-struct OVAudioSRIntermediate
-{
-   //stage 1
-   double input_rms;
-
-   ov_audiosr::Batch batch;
-   std::shared_ptr<ov_audiosr::AudioSR> audioSR;
-
-   std::shared_ptr< ov_audiosr::AudioSR::AudioSRIntermediate > intermediate;
-
-   int64_t seed;
-
-
-};
-
-static std::shared_ptr< OVAudioSRIntermediate > run_audiosr_stage1(float* pInput, size_t nsamples, std::shared_ptr<ov_audiosr::AudioSR> audioSR, int64_t seed)
-{
-   try
-   {
-      auto intermediate = std::make_shared< OVAudioSRIntermediate >();
-      intermediate->audioSR = audioSR;
-      intermediate->seed = seed;
-      intermediate->input_rms = calc_rms(pInput, nsamples);
-      // normalize, pad, and lowpass filter (AudioSR's own Butterworth + hard lowpass) the chunk
-      intermediate->batch = audioSR->normalize_and_pad(pInput, nsamples);
-      intermediate->intermediate = audioSR->run_audio_sr_stage1(intermediate->batch, seed);
-      return intermediate;
-   }
-   catch (const std::exception& error) {
-      std::cout << "exception in stage 1: " << error.what() << std::endl;
-      return {};
-   }
-}
-
-static std::future< std::shared_ptr< OVAudioSRIntermediate >> run_audiosr_stage1_async(float* pInput, size_t nsamples, std::shared_ptr<ov_audiosr::AudioSR> audioSR, int64_t seed)
-{
-   return std::async(std::launch::async, run_audiosr_stage1, pInput, nsamples, audioSR, seed);
-}
-
-static std::shared_ptr< OVAudioSRIntermediate > run_audiosr_stage2(std::shared_ptr< OVAudioSRIntermediate > intermediate, double unconditional_guidance_scale = 3.5, int ddim_steps = 50, std::optional< ov_audiosr::CallbackParams > callback_params = {})
-{
-   intermediate->intermediate = intermediate->audioSR->run_audio_sr_stage2(intermediate->intermediate, unconditional_guidance_scale, ddim_steps, intermediate->seed, callback_params);
-
-   // If user cancels, run_audio_sr_stage2 will return {}
-   if (!intermediate->intermediate)
-   {
-      return {};
-   }
-
-   return intermediate;
-}
-
-static std::future< std::shared_ptr< OVAudioSRIntermediate >> run_audiosr_stage2_async(std::shared_ptr< OVAudioSRIntermediate > intermediate, double unconditional_guidance_scale = 3.5, int ddim_steps = 50, std::optional< ov_audiosr::CallbackParams > callback_params = {})
-{
-   return std::async(std::launch::async, run_audiosr_stage2, intermediate, unconditional_guidance_scale, ddim_steps, callback_params);
-}
-
-static std::vector<float> run_audiosr_stage3(std::shared_ptr< OVAudioSRIntermediate > intermediate)
-{
-   auto ret = intermediate->audioSR->run_audio_sr_stage3(intermediate->intermediate, intermediate->batch);
-   return ret;
-}
-
-static std::future< std::vector<float> > run_audiosr_stage3_async(std::shared_ptr< OVAudioSRIntermediate > intermediate)
-{
-   return std::async(std::launch::async, run_audiosr_stage3, intermediate);
 }
 
 bool EffectOVAudioSR::Process(EffectInstance&, EffectSettings&)
@@ -833,190 +752,29 @@ bool EffectOVAudioSR::Process(EffectInstance&, EffectSettings&)
                }
 
                auto audio_sr_channel_run_future = std::async(std::launch::async,
-                  [this, &entire_input, &total_samples, &ddim_steps, &seed, &unconditional_guidance_scale, &pTrack]
+                  [this, &entire_input, &total_samples, &ddim_steps, &seed, &unconditional_guidance_scale]
                   {
-                     std::shared_ptr< std::vector<float> > out = std::make_shared< std::vector<float> >(total_samples);
+                     std::shared_ptr< std::vector<float> > out = std::make_shared< std::vector<float> >();
 
-                     // we overlap processed segments by 0.1 seconds, and then crossfade between them
-                     // to suppress transition artifacts.
-                     // This could potentially be exposed as a settable parameter, but there doesn't appear to be any
-                     // noticeable artifacts with 0.1, so just hard code it right now.
-                     const double crossfade_overlap_seconds = 0.1;
-
-                     const size_t overlap_samples = (size_t)(48000.0 * crossfade_overlap_seconds);
-                     std::vector< std::pair<size_t, size_t> > segments;
-
-                     {
-                        size_t current_sample = 0;
-                        size_t nchunk_samples = _audioSR->nchunk_samples();
-                        while (current_sample < total_samples)
-                        {
-                           if (current_sample != 0)
-                           {
-                              current_sample -= overlap_samples;
-                           }
-
-                           std::pair<size_t, size_t> segment = { current_sample,
-                             std::min(total_samples - current_sample, nchunk_samples) };
-
-                           segments.push_back(segment);
-
-                           current_sample += nchunk_samples;
-                        }
-                     }
+                     ov_audiosr::RunOptions options;
+                     options.unconditional_guidance_scale = unconditional_guidance_scale;
+                     options.ddim_steps = ddim_steps;
+                     options.seed = seed;
+                     options.normalize_rms = mbNormalizeOutputRMS;
 
                      ov_audiosr::CallbackParams callback_params;
                      callback_params.callback = AudioSRCallback;
                      callback_params.user = this;
 
                      _ddim_steps_complete = 0;
-                     _total_ddim_steps = ddim_steps * segments.size();
+                     _total_ddim_steps = ov_audiosr::TotalSteps(total_samples, _audioSR->nchunk_samples(), ddim_steps);
 
-                     if (segments.size() > 0)
+                     // Chunking, the overlapped stages, loudness normalization and cross-fading are shared with the
+                     // Audacity 4 extension.
+                     if (!ov_audiosr::RunAudioSR(*_audioSR, entire_input.get(), total_samples, options, *out, callback_params))
                      {
-                        std::future< std::shared_ptr< OVAudioSRIntermediate >> intermediate_fut[3];
-                        std::shared_ptr< OVAudioSRIntermediate > intermediate[3];
-
-                        //fill the pipeline
-                        {
-                           size_t offset = segments[0].first;
-                           size_t nsamples = segments[0].second;
-
-                           float* pInput = entire_input.get() + offset;
-                           intermediate_fut[0] = run_audiosr_stage1_async(pInput, nsamples, _audioSR, seed);
-                        }
-
-                        //wait for first stage1 to complete.
-                        intermediate[0] = intermediate_fut[0].get();
-
-                        //kick off stage 2 for 0
-                        intermediate_fut[0] = run_audiosr_stage2_async(intermediate[0], unconditional_guidance_scale, ddim_steps, callback_params);
-
-                        //kick off stage 1 for 1
-                        if (segments.size() > 1)
-                        {
-                           size_t offset = segments[1].first;
-                           size_t nsamples = segments[1].second;
-
-                           float* pInput = entire_input.get() + offset;
-                           intermediate_fut[1] = run_audiosr_stage1_async(pInput, nsamples, _audioSR, seed);
-                        }
-
-                        //wait for both to complete.
-                        intermediate[0] = intermediate_fut[0].get();
-                        if (intermediate_fut[1].valid())
-                        {
-                           intermediate[1] = intermediate_fut[1].get();
-                        }
-
-                        // This can happen if user cancelled.
-                        if (!intermediate[0])
-                        {
-                           return std::shared_ptr< std::vector<float> >{};
-                        }
-
-                        //loop should start here...
-                        for (size_t segmenti = 0; segmenti < segments.size(); segmenti++)
-                        {
-                           int stage_3_index = segmenti % 3;
-                           int stage_2_index = (segmenti + 1) % 3;
-                           int stage_1_index = (segmenti + 2) % 3;
-
-                           //run stage 3
-                           auto stage_3_fut = run_audiosr_stage3_async(intermediate[stage_3_index]);
-
-                           //run stage 2
-                           if (intermediate[stage_2_index])
-                           {
-                              intermediate_fut[stage_2_index] = run_audiosr_stage2_async(intermediate[stage_2_index], unconditional_guidance_scale, ddim_steps, callback_params);
-                           }
-
-                           //run stage 1
-                           if (segments.size() > (segmenti + 2))
-                           {
-                              size_t offset = segments[segmenti + 2].first;
-                              size_t nsamples = segments[segmenti + 2].second;
-
-                              float* pInput = entire_input.get() + offset;
-                              intermediate_fut[stage_1_index] = run_audiosr_stage1_async(pInput, nsamples, _audioSR, seed);
-                           }
-
-                           //wait for all to complete
-
-                           //stage 3
-                           auto waveform_sr = stage_3_fut.get();
-
-                           //stage 1
-                           if (intermediate_fut[stage_1_index].valid())
-                           {
-                              intermediate[stage_1_index] = intermediate_fut[stage_1_index].get();
-                           }
-
-                           //stage 2
-                           if (intermediate_fut[stage_2_index].valid())
-                           {
-                              intermediate[stage_2_index] = intermediate_fut[stage_2_index].get();
-
-                              // This can happen if user cancelled.
-                              if (!intermediate[stage_2_index])
-                              {
-                                 return std::shared_ptr< std::vector<float> >{};
-                              }
-                           }
-
-                           auto input_rms = intermediate[stage_3_index]->input_rms;
-
-                           // clear stage3 position
-                           intermediate[stage_3_index] = {};
-                           intermediate_fut[stage_3_index] = {};
-
-                           size_t offset = segments[segmenti].first;
-                           size_t nsamples = segments[segmenti].second;
-
-                           auto output_rms = calc_rms(waveform_sr.data(), nsamples);
-
-                           float ratio = input_rms / output_rms;
-
-                           if(mbNormalizeOutputRMS)
-                           {
-                              //normalize loudness back to original RMS
-                              float* pSamples = waveform_sr.data();
-                              for (size_t si = 0; si < nsamples; si++)
-                              {
-                                 pSamples[si] *= ratio;
-                              }
-                           }
-
-                           //first (or only) segment. No crossfade for this one.
-                           if (segmenti == 0)
-                           {
-                              std::memcpy(out->data() + offset, waveform_sr.data(), nsamples * sizeof(float));
-                           }
-                           else
-                           {
-                              float* pOutputCrossfadeStart = out->data() + offset;
-                              float* pNewWaveform = waveform_sr.data();
-
-                              auto crossfade_samples = std::min(overlap_samples, nsamples);
-                              std::cout << "cross-fading " << crossfade_samples << " samples..." << std::endl;
-
-                              float fade_step = 1.f / (float)(overlap_samples);
-                              size_t outputi;
-                              for (outputi = 0; (outputi < crossfade_samples); outputi++)
-                              {
-                                 float fade = pOutputCrossfadeStart[outputi] * (1 - outputi * fade_step) +
-                                    pNewWaveform[outputi] * (outputi * fade_step);
-
-                                 pOutputCrossfadeStart[outputi] = fade;
-                              }
-
-                              size_t samples_left = nsamples - outputi;
-                              if (samples_left)
-                              {
-                                 std::memcpy(pOutputCrossfadeStart + outputi, pNewWaveform + outputi, samples_left * sizeof(float));
-                              }
-                           }
-                        }
+                        // user cancelled.
+                        return std::shared_ptr< std::vector<float> >{};
                      }
 
                      return out;

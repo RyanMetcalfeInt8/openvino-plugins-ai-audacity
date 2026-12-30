@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "OVDemixerEffect.h"
+#include "model_download_manifest_info.h"
 #include "OpenVINOPluginPrefs.h"
 #include "WaveTrack.h"
 #include "EffectOutputTracks.h"
@@ -44,6 +45,69 @@ EVT_BUTTON(ID_Type_ModelManagerButton, EffectOVDemixerEffect::OnModelManagerButt
 EVT_CHOICE(ID_Type_ModelSelection, EffectOVDemixerEffect::OnModelSelectionChanged)
 END_EVENT_TABLE()
 
+
+std::unordered_map<std::string, EffectOVDemixerEffect::SeparationModeEntry> EffectOVDemixerEffect::BuildModelMap(const std::string& effect)
+{
+    std::unordered_map<std::string, SeparationModeEntry> model_to_separation_map;
+
+    for (const ov_demix::ModelSpec* spec : ov_demix::ModelSpecsForEffect(effect))
+    {
+        // The Model Manager's name of the model is what the UI shows (and what the map is keyed by).
+        std::string model_name;
+        for (std::size_t i = 0; i < model_download_manifest::kModelCount; ++i)
+        {
+            if (spec->model_id == model_download_manifest::kModels[i].model_id)
+            {
+                model_name = model_download_manifest::kModels[i].model_name;
+                break;
+            }
+        }
+        if (model_name.empty())
+        {
+            continue;
+        }
+
+        SeparationModeEntry entry;
+        entry.spec = spec;
+
+        // Generate the 'all stems' selection string, from the stems that the model offers.
+        std::vector<std::string> offered_stems;
+        for (const auto& stem : spec->stems)
+        {
+            if (!stem.empty())
+            {
+                offered_stems.push_back(stem);
+            }
+        }
+
+        std::string all_stems_mode = "(" + std::to_string(offered_stems.size()) + " Stem) ";
+        for (size_t i = 0; i < offered_stems.size(); i++)
+        {
+            all_stems_mode += offered_stems[i];
+            if (i + 1 < offered_stems.size())
+            {
+                all_stems_mode += ", ";
+            }
+        }
+
+        if (!spec->only_instrumental)
+        {
+            entry.guiSeparationModeSelections.push_back({ TranslatableString{ wxString(all_stems_mode), {}} });
+        }
+
+        // No instrumental option if the model doesn't have one.
+        if (spec->instrumental_stem >= 0)
+        {
+            std::string instrumental_mode = "(2 Stem) " + spec->stems.at(spec->instrumental_stem)
+                + ", " + spec->instrumental_name;
+            entry.guiSeparationModeSelections.push_back({ TranslatableString{ wxString(instrumental_mode), {}} });
+        }
+
+        model_to_separation_map.emplace(model_name, std::move(entry));
+    }
+
+    return model_to_separation_map;
+}
 
 bool EffectOVDemixerEffect::Init()
 {
@@ -392,41 +456,12 @@ bool EffectOVDemixerEffect::Process(EffectInstance&, EffectSettings&)
             std::cout << "cache_path = " << cache_path << std::endl;
             std::cout << "number of overlaps = " << mNumberOfOverlaps << std::endl;
 
-            auto create_model_fut = std::async(std::launch::async, [&model_folder, &device, &cache_path, &model_selection_str, &sep_mode_it]()
+            auto create_model_fut = std::async(std::launch::async, [&model_folder, &device, &cache_path, &sep_mode_it]()
                 {
                     // WA for OpenVINO locale caching issue (https://github.com/openvinotoolkit/openvino/issues/24370)
                     OVLocaleWorkaround wa;
 
-                    std::shared_ptr< ov_demix::DemixModel > ret;
-                    if (model_selection_str.find("Demucs") != std::string::npos)
-                    {
-                        ret = std::make_shared<ov_demix::HTDemucs>(model_folder, device, cache_path);
-                    }
-                    else if (model_selection_str.find("MelBandRoformer") != std::string::npos)
-                    {
-                        auto pad_mode = ov_demix::DemixModel::PadMode::Reflect;
-
-                        if (sep_mode_it->second.bZeroPad)
-                        {
-                            pad_mode = ov_demix::DemixModel::PadMode::Constant0;
-                        }
-
-                        ret = std::make_shared<ov_demix::MelBandRoformer>(model_folder, device, cache_path, pad_mode);
-                    }
-                    else if (model_selection_str.find("Apollo") != std::string::npos)
-                    {
-                        ret = std::make_shared<ov_demix::Apollo>(model_folder, device, cache_path);
-                    }
-                    else if (model_selection_str.find("MDX23C") != std::string::npos)
-                    {
-                        ret = std::make_shared<ov_demix::MDX23C>(model_folder, device, cache_path);
-                    }
-                    else
-                    {
-                        throw std::runtime_error("Only HTDemucs or MelBandRoformer models are supported right now. ");
-                    }
-                    return ret;
-
+                    return ov_demix::CreateModel(*sep_mode_it->second.spec, model_folder, device, cache_path);
                 });
 
             std::future_status status;
@@ -464,7 +499,7 @@ bool EffectOVDemixerEffect::Process(EffectInstance&, EffectSettings&)
 
         }
 
-        auto stem_labels = sep_mode_it->second.stems;
+        const ov_demix::ModelSpec& model_spec = *sep_mode_it->second.spec;
 
         if (m_deviceSelectionChoice >= mSupportedDevices.size())
         {
@@ -598,11 +633,15 @@ bool EffectOVDemixerEffect::Process(EffectInstance&, EffectSettings&)
 
                 ov_demix::AudioTrack input_channels = { left_samples, right_samples };
 
-                auto demix_run_future = std::async(std::launch::async, [this, &model , &input_channels]
-                   {
-                      auto output_stems = ov_demix::Demix(model, input_channels, mNumberOfOverlaps, HTDemucsProgressUpdate, this);
+                // Instrumental mode: either the user picked it, or it's the only mode of this model (i.e. crowd removal).
+                const bool bInstrumental = model_spec.only_instrumental || m_separationModeSelectionChoice == 1;
 
-                      return output_stems;
+                auto demix_run_future = std::async(std::launch::async, [this, &model, &model_spec, &input_channels, bInstrumental]
+                   {
+                      // Shared with the Audacity 4 extension. In instrumental mode, this also overwrites input_channels
+                      // with the instrumental.
+                      return ov_demix::SeparateStems(model, model_spec, input_channels, bInstrumental,
+                         mNumberOfOverlaps, HTDemucsProgressUpdate, this);
                    }
                 );
 
@@ -626,54 +665,23 @@ bool EffectOVDemixerEffect::Process(EffectInstance&, EffectSettings&)
 
                 auto output_stems = demix_run_future.get();
 
+                if (output_stems.empty())
+                   return false; // cancelled
+
                 auto pProject = FindProject();
                 const auto& selectedRegion =
                     ViewInfo::Get(*pProject).selectedRegion;
 
-                if (output_stems.size() != stem_labels.size())
-                {
-                    throw std::runtime_error("Expected Demix to return " + std::to_string(stem_labels.size()) +
-                        " stems, but instead it returned " + std::to_string(output_stems.size()) + " stems.");
-                }
-
-                // make a copy of the stem labels here. We can't modify the original, as it could
-                // be used above in next iteration of the track processing loop.
-                auto stem_labels_final = stem_labels;
-
-                // If this is an 'Only Instrumental' model, or if sep mode choice is 1, then we'll
-                // generate an instrumental track.
-                if (sep_mode_it->second.bOnlyInstrumental || m_separationModeSelectionChoice == 1)
-                {
-                    auto target_stem_for_instrumental = sep_mode_it->second.target_stem_for_instrumental;
-                    if (target_stem_for_instrumental >= output_stems.size())
-                    {
-                        throw std::runtime_error("Specified target_stem_for_instrumental out of range");
-                    }
-
-                    auto target_stem = output_stems[target_stem_for_instrumental];
-                    ov_demix::GenerateInstrumental(target_stem, input_channels);
-
-                    // replace output stems vector
-                    std::vector<ov_demix::AudioTrack> new_output_stems = { target_stem, input_channels };
-                    output_stems = new_output_stems;
-
-                    // replace stem_labels vector
-                    stem_labels_final = { sep_mode_it->second.stems[target_stem_for_instrumental], sep_mode_it->second.instrumental_name };
-                }
-
                 auto orig_track_name = pTrack->GetName();
-                for (int i = 0; i < stem_labels_final.size(); i++)
+                for (const auto& stem : output_stems)
                 {
-                    // If it's a dummy stem, skip it.
-                    if (stem_labels_final[i] == "dummy") continue;
-
-                    auto& stem_track = output_stems[i];
+                    auto& stem_track = stem.track;
 
                     // Workaround for 3.4.X issue where setting name of a new output track
                     // retains the label of the track that it was copied from. So, we'll
                     // change the name of the input track here, copy it, and then change it
                     // back later.
-                    pTrack->SetName(orig_track_name + wxString(" - " + model_selection_str + " - " + stem_labels_final[i]));
+                    pTrack->SetName(orig_track_name + wxString(" - " + model_selection_str + " - " + stem.label));
 
                     //Create new output track from input track.
                     auto newOutputTrack = pTrack->EmptyCopy();

@@ -38,6 +38,8 @@ add_library(openvino MODULE
     native/text_to_speech.h
     native/speech_to_text.cpp
     native/speech_to_text.h
+    ../mod-openvino/noise_suppression/denseunet.cpp
+    ../mod-openvino/noise_suppression/denseunet.h
     ../mod-openvino/noise_suppression/deepfilternet/deepfilter.cpp
     ../mod-openvino/noise_suppression/deepfilternet/deepfilter.h
     ../mod-openvino/noise_suppression/deepfilternet/dfnet_model.cpp
@@ -47,6 +49,8 @@ add_library(openvino MODULE
     ../mod-openvino/dsp/stft.h
     ../mod-openvino/demix/demix.cpp
     ../mod-openvino/demix/demix.h
+    ../mod-openvino/demix/demix_models.cpp
+    ../mod-openvino/demix/demix_models.h
     ../mod-openvino/demix/apollo.cpp
     ../mod-openvino/demix/apollo.h
     ../mod-openvino/demix/htdemucs.cpp
@@ -58,6 +62,8 @@ add_library(openvino MODULE
     ../mod-openvino/audio_sr/audio_sr.cpp
     ../mod-openvino/audio_sr/audio_sr.h
     ../mod-openvino/audio_sr/audiosr_common.h
+    ../mod-openvino/audio_sr/audiosr_runner.cpp
+    ../mod-openvino/audio_sr/audiosr_runner.h
     ../mod-openvino/audio_sr/autoencoder.cpp
     ../mod-openvino/audio_sr/autoencoder.h
     ../mod-openvino/audio_sr/ddim_sampler.cpp

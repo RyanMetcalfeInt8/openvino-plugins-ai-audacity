@@ -12,11 +12,8 @@
 #include <vector>
 
 #include "audio.h"
-#include "demix/apollo.h"
 #include "demix/demix.h"
-#include "demix/htdemucs.h"
-#include "demix/mdx23c.h"
-#include "demix/mel_band_roformer.h"
+#include "demix/demix_models.h"
 #include "dispatch.h"
 #include "job.h"
 #include "model_catalog.h"
@@ -27,99 +24,14 @@ namespace
 {
 constexpr double DEMIX_RATE = 44100.0;
 
-struct DemixDefinition
+const ov_demix::ModelSpec &demixSpec(std::string_view token)
 {
-   std::vector<std::string> stems;
-   int instrumentalStem = -1;
-   std::string instrumentalName = "Instrumental";
-   bool onlyInstrumental = false;
-};
-
-DemixDefinition demixDefinition(std::string_view effect, std::string_view token)
-{
-   if (effect == "reverb-removal")
+   const auto *spec = ov_demix::FindModelSpec(std::string(token));
+   if (!spec)
    {
-      if (token == "reverb_removal_mel_band_roformer_mono_anvuew")
-      {
-         return {{"No Reverb"}, 0, "Only Reverb"};
-      }
-      throw std::invalid_argument("Unsupported reverb removal model");
+      throw std::invalid_argument("Unsupported demixing model");
    }
-   if (effect == "music-restoration")
-   {
-      if (token == "music_restoration_apollo_mp3_jusperlee" || token == "music_restoration_apollo_universal_lew")
-      {
-         return {{"Restored"}};
-      }
-      throw std::invalid_argument("Unsupported music restoration model");
-   }
-   if (effect != "music-separation")
-   {
-      throw std::invalid_argument("Unsupported demixing effect");
-   }
-   if (token == "music_separation_demucs_v4")
-   {
-      return {{"Drums", "Bass", "Others", "Vocals"}, 3};
-   }
-   if (token == "music_separation_demucs_v4_ft_drums")
-   {
-      return {{"Drums", {}, {}, {}}, 0};
-   }
-   if (token == "music_separation_demucs_v4_ft_bass")
-   {
-      return {{{}, "Bass", {}, {}}, 1};
-   }
-   if (token == "music_separation_demucs_v4_ft_other")
-   {
-      return {{{}, {}, "Other Instruments", {}}, 2};
-   }
-   if (token == "music_separation_demucs_v4_ft_vocals")
-   {
-      return {{{}, {}, {}, "Vocals"}, 3};
-   }
-   if (token == "music_separation_demucs_v4_6s")
-   {
-      return {{"Drums", "Bass", "Others", "Vocals", "Guitar", "Piano"}, 3};
-   }
-   if (token == "music_separation_mel_vocals_kimberley_jenson")
-   {
-      return {{"Vocals"}, 0};
-   }
-   if (token == "music_separation_mel_crowd_aufr33_viperx")
-   {
-      return {{"Crowd"}, 0, "No Crowd", true};
-   }
-   if (token == "music_separation_msdx23c_drum_sep_jarredou")
-   {
-      return {{"Kick", "Snare", "Toms", "Hi-hat", "Cymbals"}};
-   }
-   throw std::invalid_argument("Unsupported demixing model");
-}
-
-std::shared_ptr<ov_demix::DemixModel> makeModel(std::string_view effect, const InstalledModel &model,
-                                                const std::string &device, const std::string &cache)
-{
-   const auto token = model.definition->token;
-   const std::string path = toUtf8(model.path);
-   if (token.find("_demucs_") != std::string_view::npos)
-   {
-      return std::make_shared<ov_demix::HTDemucs>(path, device, cache);
-   }
-   if (token.find("_mel_") != std::string_view::npos)
-   {
-      const auto padding =
-         effect == "reverb-removal" ? ov_demix::DemixModel::PadMode::Constant0 : ov_demix::DemixModel::PadMode::Reflect;
-      return std::make_shared<ov_demix::MelBandRoformer>(path, device, cache, padding);
-   }
-   if (token == "music_separation_msdx23c_drum_sep_jarredou")
-   {
-      return std::make_shared<ov_demix::MDX23C>(path, device, cache);
-   }
-   if (token.find("_apollo_") != std::string_view::npos)
-   {
-      return std::make_shared<ov_demix::Apollo>(path, device, cache);
-   }
-   throw std::invalid_argument("Unsupported demixing model");
+   return *spec;
 }
 
 class DemixJob final : public Job
@@ -135,12 +47,12 @@ class DemixJob final : public Job
       {
          throw std::invalid_argument("Invalid demixing job");
       }
-      const auto definition = demixDefinition(mEffect, mModel.definition->token);
-      if (mMode == "instrumental" && definition.instrumentalStem < 0)
+      const auto &spec = demixSpec(mModel.definition->token);
+      if (mMode == "instrumental" && spec.instrumental_stem < 0)
       {
          throw std::invalid_argument("The selected model does not support instrumental output");
       }
-      if (definition.onlyInstrumental && mMode != "instrumental")
+      if (spec.only_instrumental && mMode != "instrumental")
       {
          throw std::invalid_argument("The selected model supports only crowd removal");
       }
@@ -148,41 +60,23 @@ class DemixJob final : public Job
 
    void run() override
    {
-      auto model = makeModel(mEffect, mModel, mDevice, mCache);
+      const auto &spec = demixSpec(mModel.definition->token);
+      const std::string device = mDevice;
+      auto model = ov_demix::CreateModel(spec, toUtf8(mModel.path), device, mCache);
       if (cancelled())
       {
          return;
       }
 
       ov_demix::AudioTrack input{mInput->samples[0], mInput->channelCount == 2 ? mInput->samples[1] : nullptr};
-      auto stems = ov_demix::Demix(model, input, mOverlaps, reportProgress, this);
+      auto stems = ov_demix::SeparateStems(model, spec, input, mMode == "instrumental", mOverlaps, reportProgress, this);
       if (cancelled())
       {
          return;
       }
-
-      const auto definition = demixDefinition(mEffect, mModel.definition->token);
-      if (stems.size() != definition.stems.size())
+      for (const auto &stem : stems)
       {
-         throw std::runtime_error("Demixing returned an unexpected number of stems");
-      }
-
-      if (mMode == "instrumental")
-      {
-         const auto &target = stems.at(static_cast<size_t>(definition.instrumentalStem));
-         ov_demix::GenerateInstrumental(target, input);
-         addStem(definition.stems.at(static_cast<size_t>(definition.instrumentalStem)), target);
-         addStem(definition.instrumentalName, input);
-      }
-      else
-      {
-         for (size_t index = 0; index < stems.size(); ++index)
-         {
-            if (!definition.stems[index].empty())
-            {
-               addStem(definition.stems[index], stems[index]);
-            }
-         }
+         addStem(stem.label, stem.track);
       }
       setProgress(1.0);
    }
@@ -228,21 +122,19 @@ double demixSampleRate()
 
 std::string demixModeError(std::string_view effect, std::string_view model, std::string_view mode)
 {
-   try
+   (void)effect;
+   const auto *spec = ov_demix::FindModelSpec(std::string(model));
+   if (!spec)
    {
-      const auto definition = demixDefinition(effect, model);
-      if (mode == "instrumental" && definition.instrumentalStem < 0)
-      {
-         return "The selected model does not support instrumental output";
-      }
-      if (mode != "instrumental" && definition.onlyInstrumental)
-      {
-         return "The selected model supports only crowd removal";
-      }
+      return "Unsupported demixing model";
    }
-   catch (const std::exception &error)
+   if (mode == "instrumental" && spec->instrumental_stem < 0)
    {
-      return error.what();
+      return "The selected model does not support instrumental output";
+   }
+   if (mode != "instrumental" && spec->only_instrumental)
+   {
+      return "The selected model supports only crowd removal";
    }
    return {};
 }
@@ -277,17 +169,13 @@ std::string demixModesJson(std::string_view modelName)
       {
          continue;
       }
-      DemixDefinition definition;
-      try
-      {
-         definition = demixDefinition(model->effect, model->token);
-      }
-      catch (const std::exception &)
+      const auto *spec = ov_demix::FindModelSpec(std::string(model->token));
+      if (!spec)
       {
          continue;
       }
       std::vector<std::string> stems;
-      for (const auto &stem : definition.stems)
+      for (const auto &stem : spec->stems)
       {
          if (!stem.empty())
          {
@@ -299,14 +187,13 @@ std::string demixModesJson(std::string_view modelName)
          json += std::string(json.size() > 1 ? "," : "") + "{\"mode\":\"" + mode + "\",\"label\":\"(" +
                  std::to_string(names.size()) + " Stem) " + join(names) + "\"}";
       };
-      if (!definition.onlyInstrumental)
+      if (!spec->only_instrumental)
       {
          add("all", stems);
       }
-      if (definition.instrumentalStem >= 0)
+      if (spec->instrumental_stem >= 0)
       {
-         add("instrumental", {definition.stems.at(static_cast<size_t>(definition.instrumentalStem)),
-                              definition.instrumentalName});
+         add("instrumental", {spec->stems.at(static_cast<size_t>(spec->instrumental_stem)), spec->instrumental_name});
       }
       return json + "]";
    }

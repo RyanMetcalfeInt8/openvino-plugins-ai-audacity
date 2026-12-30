@@ -5,6 +5,7 @@
 #include <openvino/openvino.hpp>
 
 #include "noise_suppression_model.h"
+#include "denseunet.h"
 
 class NoiseSuppressionOMZModel : public NoiseSuppressionModel
 {
@@ -14,7 +15,7 @@ public:
 
    virtual int sample_rate() override
    {
-      return _freq_model;
+      return _denoiser.sample_rate();
    }
 
    virtual bool run(std::shared_ptr<WaveChannel> pChannel, sampleCount start, size_t total_samples,
@@ -22,10 +23,5 @@ public:
 
 private:
 
-   void _compile_noise_suppression_model(std::string model_path, std::string device, std::string cache_dir);
-
-   ov::CompiledModel _compiledModel;
-   std::shared_ptr< ov::Core > _core;
-
-   int _freq_model;
+   ov_noise_suppression::DenseUnet _denoiser;
 };

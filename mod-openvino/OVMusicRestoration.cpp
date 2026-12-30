@@ -68,26 +68,8 @@ const std::string EffectOVMusicRestoration::ModelManagerName() const
 
 std::unordered_map<std::string, EffectOVDemixerEffect::SeparationModeEntry> EffectOVMusicRestoration::GetModelMap()
 {
-   std::unordered_map<std::string, EffectOVDemixerEffect::SeparationModeEntry> model_to_separation_map;
-
-   {
-      SeparationModeEntry entry;
-      entry.stems = { "Restored" };
-      entry.target_stem_for_instrumental = 0; //restored stem
-      entry.bZeroPad = true;
-      model_to_separation_map.emplace("Apollo MP3 Restore (@JusperLee)", entry);
-   }
-
-   {
-      SeparationModeEntry entry;
-      entry.stems = { "Restored" };
-      entry.target_stem_for_instrumental = 0; //restored stem
-      entry.bZeroPad = true;
-      model_to_separation_map.emplace("Apollo Universal Restore (@Lew)", entry);
-   }
-
    // Disable 'Separation Mode' selection drop-down box. It doesn't really make sense for Music Restoration.
    m_bDisplaySepMode = false;
 
-   return model_to_separation_map;
+   return BuildModelMap(OVModelManager::MusicRestorationName());
 }

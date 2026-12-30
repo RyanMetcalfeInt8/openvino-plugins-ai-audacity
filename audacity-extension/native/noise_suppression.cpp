@@ -19,6 +19,7 @@
 #include <openvino/openvino.hpp>
 
 #include "audio.h"
+#include "noise_suppression/denseunet.h"
 #include "dispatch.h"
 #include "job.h"
 #include "model_catalog.h"
@@ -112,20 +113,30 @@ class NoiseSuppressionJob final : public Job
       addOutput({}, std::move(output));
    }
 
+   struct DenseUnetProgress
+   {
+      NoiseSuppressionJob *job = nullptr;
+      size_t channel = 0;
+   };
+
+   static bool reportDenseUnetProgress(float progress, void *context)
+   {
+      auto &state = *static_cast<DenseUnetProgress *>(context);
+      state.job->setProgress((static_cast<double>(state.channel) + progress) / state.job->mInput->channelCount);
+      return !state.job->cancelled();
+   }
+
    void runDenseUnet()
    {
-      ov::Core core;
-      if (!mCache.empty())
-      {
-         core.set_property(ov::cache_dir(mCache));
-      }
-      const auto modelPath = mModel.path / "noise-suppression-denseunet-ll-0001.xml";
-      auto compiled = core.compile_model(core.read_model(toUtf8(modelPath)), mDevice);
+      ov_noise_suppression::DenseUnet filter(toUtf8(mModel.path / "noise-suppression-denseunet-ll-0001.xml"), mDevice,
+                                             mCache);
       auto output = std::make_shared<AudioData>(mInput->channelCount, mInput->sampleRate);
 
       for (size_t channel = 0; channel < mInput->channelCount; ++channel)
       {
-         if (!filterDenseUnet(compiled, *mInput->samples[channel], *output->samples[channel], channel))
+         DenseUnetProgress context{this, channel};
+         if (!filter.filter(mInput->samples[channel]->data(), mInput->samples[channel]->size(), *output->samples[channel],
+                            reportDenseUnetProgress, &context))
          {
             return;
          }
@@ -133,85 +144,6 @@ class NoiseSuppressionJob final : public Job
 
       setProgress(1.0);
       addOutput({}, std::move(output));
-   }
-
-   bool filterDenseUnet(ov::CompiledModel &compiled, const std::vector<float> &input, std::vector<float> &output,
-                        size_t channel)
-   {
-      auto request = compiled.create_infer_request();
-      const auto inputs = compiled.inputs();
-      const auto outputs = compiled.outputs();
-      std::vector<std::pair<std::string, std::string>> states;
-      for (const auto &port : inputs)
-      {
-         const std::string inputName = port.get_any_name();
-         if (inputName.find("inp_state_") == std::string::npos)
-         {
-            continue;
-         }
-         std::string outputName = inputName;
-         outputName.replace(0, 3, "out");
-         if (std::none_of(outputs.begin(), outputs.end(), [&](const ov::Output<const ov::Node> &candidate)
-                          { return candidate.get_any_name() == outputName; }))
-         {
-            throw std::runtime_error("Noise suppression model has an unmatched state");
-         }
-         states.emplace_back(inputName, outputName);
-      }
-      if (states.empty())
-      {
-         throw std::runtime_error("Noise suppression model has no state inputs");
-      }
-
-      const auto inputShape = compiled.input("input").get_shape();
-      if (inputShape.size() < 2 || inputShape[1] == 0)
-      {
-         throw std::runtime_error("Noise suppression model has an invalid input shape");
-      }
-      const size_t blockSize = inputShape[1];
-      request.infer();
-      int delay = 0;
-      if (std::any_of(outputs.begin(), outputs.end(),
-                      [](const ov::Output<const ov::Node> &port) { return port.get_any_name() == "delay"; }))
-      {
-         delay = request.get_tensor("delay").data<int>()[0];
-      }
-
-      const size_t iterations = 1 + ((input.size() + std::max(delay, 0)) / blockSize);
-      std::vector<float> paddedInput(blockSize * iterations);
-      std::copy(input.begin(), input.end(), paddedInput.begin());
-      std::vector<float> paddedOutput(paddedInput.size());
-
-      for (size_t iteration = 0; iteration < iterations; ++iteration)
-      {
-         if (cancelled())
-         {
-            return false;
-         }
-         request.set_tensor("input",
-                            ov::Tensor(ov::element::f32, inputShape, paddedInput.data() + iteration * blockSize));
-         for (const auto &[inputName, outputName] : states)
-         {
-            if (iteration == 0)
-            {
-               ov::Tensor state(ov::element::f32, compiled.input(inputName).get_shape());
-               std::memset(state.data(), 0, state.get_byte_size());
-               request.set_tensor(inputName, state);
-            }
-            else
-            {
-               request.set_tensor(inputName, request.get_tensor(outputName));
-            }
-         }
-         request.infer();
-         std::memcpy(paddedOutput.data() + iteration * blockSize, request.get_tensor("output").data<float>(),
-                     blockSize * sizeof(float));
-         setProgress((static_cast<double>(channel) + static_cast<double>(iteration + 1) / iterations) /
-                     mInput->channelCount);
-      }
-
-      output.assign(paddedOutput.begin(), paddedOutput.begin() + input.size());
-      return true;
    }
 
    std::shared_ptr<AudioData> mInput;

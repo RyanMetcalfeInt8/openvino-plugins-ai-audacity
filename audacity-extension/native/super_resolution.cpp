@@ -16,6 +16,7 @@
 
 #include "audio.h"
 #include "audio_sr/audio_sr.h"
+#include "audio_sr/audiosr_runner.h"
 #include "dispatch.h"
 #include "job.h"
 #include "model_catalog.h"
@@ -59,8 +60,8 @@ class SuperResolutionJob final : public Job
       }
 
       auto output = std::make_shared<AudioData>(mInput->channelCount, AUDIO_SR_RATE);
-      const size_t segmentsPerChannel = segments(mInput->samples[0]->size(), audioSr.nchunk_samples()).size();
-      mTotalSteps = std::max<size_t>(1, segmentsPerChannel * mInput->channelCount * ov_audiosr::AudioSR::step_count(mSteps));
+      mTotalSteps = std::max<size_t>(
+         1, mInput->channelCount * ov_audiosr::TotalSteps(mInput->samples[0]->size(), audioSr.nchunk_samples(), mSteps));
 
       for (size_t channel = 0; channel < mInput->channelCount; ++channel)
       {
@@ -83,89 +84,15 @@ class SuperResolutionJob final : public Job
       return !job.cancelled();
    }
 
-   static std::vector<std::pair<size_t, size_t>> segments(size_t sampleCount, size_t chunkSize)
-   {
-      constexpr size_t overlap = 4800;
-      std::vector<std::pair<size_t, size_t>> result;
-      for (size_t offset = 0; offset < sampleCount;)
-      {
-         if (!result.empty())
-         {
-            offset -= std::min(overlap, offset);
-         }
-         const size_t count = std::min(sampleCount - offset, chunkSize);
-         result.emplace_back(offset, count);
-         offset += chunkSize;
-      }
-      return result;
-   }
-
-   static double rms(const float *samples, size_t count)
-   {
-      if (count == 0)
-      {
-         return 0.0;
-      }
-      double squares = 0.0;
-      for (size_t index = 0; index < count; ++index)
-      {
-         squares += static_cast<double>(samples[index]) * samples[index];
-      }
-      return std::sqrt(squares / count);
-   }
-
    bool processChannel(ov_audiosr::AudioSR &audioSr, const std::vector<float> &input, std::vector<float> &output)
    {
-      output.resize(input.size());
-      constexpr size_t overlap = 4800;
-      const auto channelSegments = segments(input.size(), audioSr.nchunk_samples());
-      for (size_t segmentIndex = 0; segmentIndex < channelSegments.size(); ++segmentIndex)
-      {
-         if (cancelled())
-         {
-            return false;
-         }
-         const auto [offset, count] = channelSegments[segmentIndex];
-         const auto batch = audioSr.normalize_and_pad(input.data() + offset, count);
-
-         auto intermediate = audioSr.run_audio_sr_stage1(batch, mSeed);
-         ov_audiosr::CallbackParams callback{reportStep, this};
-         intermediate = audioSr.run_audio_sr_stage2(intermediate, mGuidance, mSteps, mSeed, callback);
-         if (!intermediate || cancelled())
-         {
-            return false;
-         }
-         auto generated = audioSr.run_audio_sr_stage3(intermediate, batch);
-         if (generated.size() < count)
-         {
-            throw std::runtime_error("Super resolution returned too few samples");
-         }
-         auto *generatedSamples = generated.data();
-         if (mNormalizeRms)
-         {
-            const double outputRms = rms(generatedSamples, count);
-            const double scale = outputRms > 0.0 ? rms(input.data() + offset, count) / outputRms : 1.0;
-            for (size_t index = 0; index < count; ++index)
-            {
-               generatedSamples[index] = static_cast<float>(generatedSamples[index] * scale);
-            }
-         }
-
-         if (segmentIndex == 0)
-         {
-            std::memcpy(output.data() + offset, generatedSamples, count * sizeof(float));
-            continue;
-         }
-         const size_t crossfade = std::min(overlap, count);
-         for (size_t index = 0; index < crossfade; ++index)
-         {
-            const float fade = static_cast<float>(index) / overlap;
-            output[offset + index] = output[offset + index] * (1.0F - fade) + generatedSamples[index] * fade;
-         }
-         std::memcpy(output.data() + offset + crossfade, generatedSamples + crossfade,
-                     (count - crossfade) * sizeof(float));
-      }
-      return true;
+      ov_audiosr::RunOptions options;
+      options.unconditional_guidance_scale = mGuidance;
+      options.ddim_steps = mSteps;
+      options.seed = mSeed;
+      options.normalize_rms = mNormalizeRms;
+      ov_audiosr::CallbackParams callback{reportStep, this};
+      return ov_audiosr::RunAudioSR(audioSr, input.data(), input.size(), options, output, callback) && !cancelled();
    }
 
    std::shared_ptr<AudioData> mInput;

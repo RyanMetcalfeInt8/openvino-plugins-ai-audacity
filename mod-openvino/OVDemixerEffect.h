@@ -7,6 +7,11 @@
 #include "effects/StatefulEffectUIServices.h"
 #include <wx/weakref.h>
 #include <mutex>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "demix/demix_models.h"
 
 class WaveTrack;
 class wxChoice;
@@ -51,18 +56,14 @@ protected:
        int separationModeSelectionChoice = 0;
        std::vector< EnumValueSymbol > guiSeparationModeSelections;
 
-       std::vector<std::string> stems;
-       int target_stem_for_instrumental = 0;
-
-       std::string instrumental_name = "Instrumental";
-
-       // For some models (i.e. crowd removal), it makes sense to
-       // *only* provide the instrumental option.
-       bool bOnlyInstrumental = false;
-
-       //TODO: Move this someplace else. It's specific to MelBandRoformer models.
-       bool bZeroPad = false;
+       // What the model makes (stems, instrumental mode, network type): shared with the Audacity 4 extension,
+       // see demix/demix_models.h
+       const ov_demix::ModelSpec* spec = nullptr;
     };
+
+    // The entries of all the models of the effect (named 'effect' in the Model Manager), with the labels of their
+    // separation modes, for GetModelMap().
+    static std::unordered_map<std::string, SeparationModeEntry> BuildModelMap(const std::string& effect);
 
     virtual std::unordered_map<std::string, SeparationModeEntry> GetModelMap() = 0;
 

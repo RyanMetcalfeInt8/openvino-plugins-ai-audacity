@@ -27,6 +27,8 @@ set( NOISE_SUPPRESSION_SOURCES
       noise_suppression/noise_suppression_omz_model.cpp
       noise_suppression/noise_suppression_df_model.h
       noise_suppression/noise_suppression_df_model.cpp
+      noise_suppression/denseunet.cpp
+      noise_suppression/denseunet.h
       noise_suppression/deepfilternet/deepfilter.cpp
       noise_suppression/deepfilternet/deepfilter.h
       noise_suppression/deepfilternet/dfnet_model.h
@@ -40,6 +42,8 @@ set( AUDIO_SR_SOURCES
      OVAudioSR.cpp
      OVAudioSR.h
      audio_sr/audiosr_common.h
+     audio_sr/audiosr_runner.cpp
+     audio_sr/audiosr_runner.h
      audio_sr/autoencoder.cpp
      audio_sr/autoencoder.h
      audio_sr/ddim_sampler.cpp
@@ -55,6 +59,8 @@ include_directories(audio_sr)
 set( DEMIX_SOURCES
      demix/demix.cpp
      demix/demix.h
+     demix/demix_models.cpp
+     demix/demix_models.h
      demix/htdemucs.cpp
      demix/htdemucs.h
      demix/mel_band_roformer.cpp

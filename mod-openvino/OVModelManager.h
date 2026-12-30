@@ -21,6 +21,9 @@ public:
 
    struct ModelInfo
    {
+      // The Model Manager's id of the model (model_downloads/manifests), e.g. music_separation_demucs_v4.
+      std::string model_id;
+
       // The name of the model as displayed by the UI.
       std::string model_name;
 

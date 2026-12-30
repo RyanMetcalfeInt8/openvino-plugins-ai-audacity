@@ -66,6 +66,7 @@ void CopyManifestModelMetadata(const model_download_manifest::ModelInfo& source_
       return;
    }
 
+   model_info->model_id = source_model.model_id;
    model_info->baseUrl = source_model.base_url;
       model_info->revision = source_model.revision;
    model_info->postUrl = source_model.post_url;
