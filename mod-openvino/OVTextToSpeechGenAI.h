@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "Generator.h"
+#include <memory>
+#include "text_to_speech/tts.h"
 #include "effects/StatefulEffectUIServices.h"
 
 #include <wx/weakref.h>
@@ -81,10 +83,26 @@ private:
 
    bool HasSelectedLabelTracks() const;
    std::string ResolvePromptText() const;
-   std::vector<LabelTextBlock> ResolveSelectedLabelTrackBlocks() const;
+   // The text blocks of one selected label track. Each label track makes its own result track.
+   struct LabelTrackBlocks
+   {
+      std::string trackName;
+      std::vector<LabelTextBlock> blocks;
+   };
+
+   struct GeneratedSpeechTrack
+   {
+      std::string trackName; // empty: the default name of a new audio track
+      std::vector<GeneratedSpeechBlock> blocks;
+   };
+
+   // One entry for each selected label track that has labels (in the time selection, if there is one).
+   std::vector<LabelTrackBlocks> ResolveSelectedLabelTrackBlocks() const;
    bool GenerateSpeech(const std::string& textToSpeak);
    bool ApplyGeneratedBlocksToTrack(WaveTrack& destinationTrack, const std::vector<GeneratedSpeechBlock>& generatedBlocks);
    bool ApplyGeneratedBlocksToNewTrack(const std::vector<GeneratedSpeechBlock>& generatedBlocks);
+   // One new audio track for each entry, all in one undo step.
+   bool ApplyGeneratedBlocksToNewTracks(const std::vector<GeneratedSpeechTrack>& generatedTracks);
    bool ApplyGeneratedBlocksToSelectedTracks(const std::vector<GeneratedSpeechBlock>& generatedBlocks);
    std::string ResolveModelPath() const;
    void RefreshVoicesForCurrentModel();
@@ -135,6 +153,10 @@ private:
 
    std::vector<float> mGeneratedSpeech;
    uint32_t mGeneratedSampleRate = 0;
+
+   // The loaded text-to-speech model and voice, while Process() runs.
+   std::unique_ptr<ov_tts::Synthesizer> mSynthesizer;
+   std::string mSynthesizerKey;
 
    DECLARE_EVENT_TABLE()
 };

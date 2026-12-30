@@ -87,6 +87,10 @@ set( SOURCES
       OVReverbRemoval.h
       OVMusicRestoration.cpp
       OVMusicRestoration.h
+      speech_to_text/asr_runner.cpp
+      speech_to_text/asr_runner.h
+      text_to_speech/tts.cpp
+      text_to_speech/tts.h
       OVTextToSpeechGenAI.cpp
       OVTextToSpeechGenAI.h
       OVSpeechToTextGenAI.cpp

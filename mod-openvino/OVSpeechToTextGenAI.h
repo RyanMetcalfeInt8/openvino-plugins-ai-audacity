@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #pragma once
+#include <memory>
 #include <mutex>
 #include "StatefulEffect.h"
 #include "effects/StatefulEffectUIServices.h"
@@ -16,6 +17,8 @@ class wxSizer;
 
 #include <wx/weakref.h>
 
+
+namespace ov::genai { class ASRPipeline; }
 
 class EffectOVSpeechToTextGenAI final : public StatefulEffect, public StatefulEffectUIServices
 {
@@ -143,6 +146,10 @@ private:
    std::vector<std::pair<std::string, std::string>> m_simple_to_full_device_map;
 
    float mProgressFrac = 0.f;
+
+   // The loaded speech recognition model, while Process() runs.
+   std::shared_ptr<ov::genai::ASRPipeline> mPipeline;
+   std::string mPipelineKey;
    std::string mProgMessage;
 
    DECLARE_EVENT_TABLE()

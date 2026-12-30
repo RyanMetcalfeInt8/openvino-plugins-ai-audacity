@@ -61,6 +61,10 @@ add_library(openvino MODULE
     ../mod-openvino/demix/mdx23c.h
     ../mod-openvino/demix/mel_band_roformer.cpp
     ../mod-openvino/demix/mel_band_roformer.h
+    ../mod-openvino/speech_to_text/asr_runner.cpp
+    ../mod-openvino/speech_to_text/asr_runner.h
+    ../mod-openvino/text_to_speech/tts.cpp
+    ../mod-openvino/text_to_speech/tts.h
     ../mod-openvino/audio_sr/audio_sr.cpp
     ../mod-openvino/audio_sr/audio_sr.h
     ../mod-openvino/audio_sr/audiosr_common.h

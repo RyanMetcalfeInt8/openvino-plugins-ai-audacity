@@ -33,7 +33,6 @@ function createEffect() {
             const edit = common.project.beginEdit("Run OpenVINO Speech-to-Text", editSession)
             const selection = edit.selection
             const tracks = selection.audioTracks
-            const labelTrack = edit.createLabelTrack(`Speech-to-Text (${values.model})`)
             trackCount = tracks.length
             completedTracks = 0
             cancelled = false
@@ -54,6 +53,10 @@ function createEffect() {
                         try {
                             if (cancelled)
                                 return false
+                            // Every audio track gets a label track of its own (named after it, if there are several).
+                            const labelTrack = edit.createLabelTrack(tracks.length > 1 && track.name
+                                ? `Speech-to-Text (${values.model}) - ${track.name}`
+                                : `Speech-to-Text (${values.model})`)
                             const count = library.dispatch("job.textRangeCount", [activeJob])
                             for (let index = 0; index < count; ++index) {
                                 const start = selection.start + library.dispatch("job.textRangeStart", [activeJob, index])

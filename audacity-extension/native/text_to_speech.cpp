@@ -16,13 +16,12 @@
 #include <utility>
 #include <vector>
 
-#include <openvino/genai/speech_generation/text2speech_pipeline.hpp>
-#include <openvino/openvino.hpp>
 
 #include "audio.h"
 #include "dispatch.h"
 #include "job.h"
 #include "model_catalog.h"
+#include "text_to_speech/tts.h"
 
 namespace openvino_audacity
 {
@@ -30,103 +29,19 @@ namespace
 {
 struct TextBlock
 {
+   size_t group = 0;
    double start = 0.0;
    std::string text;
 };
 
 std::vector<std::string> voices(const InstalledModel &model)
 {
-   std::vector<std::string> result;
-   const auto folder = model.path / "voices";
-   if (!std::filesystem::is_directory(folder))
-   {
-      return result;
-   }
-   for (const auto &entry : std::filesystem::directory_iterator(folder))
-   {
-      if (entry.is_regular_file() && entry.path().extension() == ".bin")
-      {
-         result.push_back(toUtf8(entry.path().stem()));
-      }
-   }
-   std::sort(result.begin(), result.end());
-   return result;
+   return ov_tts::ScanVoices(model.path);
 }
 
 std::string voiceName(std::string_view voice)
 {
-   if (voice.size() < 4 || voice[2] != '_')
-   {
-      return std::string(voice);
-   }
-   std::string_view language;
-   switch (voice[0])
-   {
-   case 'a':
-      language = "English (US)";
-      break;
-   case 'b':
-      language = "English (UK)";
-      break;
-   case 'e':
-      language = "Spanish";
-      break;
-   case 'f':
-      language = "French";
-      break;
-   case 'h':
-      language = "Hindi";
-      break;
-   case 'i':
-      language = "Italian";
-      break;
-   case 'j':
-      language = "Japanese";
-      break;
-   case 'p':
-      language = "Portuguese (Brazil)";
-      break;
-   case 'z':
-      language = "Chinese";
-      break;
-   default:
-      return std::string(voice);
-   }
-   std::string_view gender;
-   switch (voice[1])
-   {
-   case 'm':
-      gender = "Male";
-      break;
-   case 'f':
-      gender = "Female";
-      break;
-   default:
-      return std::string(voice);
-   }
-   return std::string(voice) + " [" + std::string(language) + ", " + std::string(gender) + "]";
-}
-
-size_t elementCount(const ov::Shape &shape)
-{
-   return std::accumulate(shape.begin(), shape.end(), size_t{1}, std::multiplies<size_t>());
-}
-
-ov::Tensor loadSpeakerEmbedding(const std::filesystem::path &path, const ov::Shape &shape)
-{
-   const size_t bytes = elementCount(shape) * sizeof(float);
-   std::ifstream input(path, std::ios::binary);
-   if (!input)
-   {
-      throw std::runtime_error("Could not open the selected voice");
-   }
-   ov::Tensor result(ov::element::f32, shape);
-   input.read(reinterpret_cast<char *>(result.data<float>()), static_cast<std::streamsize>(bytes));
-   if (!input || static_cast<size_t>(input.gcount()) != bytes)
-   {
-      throw std::runtime_error("The selected voice does not match the text-to-speech model");
-   }
-   return result;
+   return ov_tts::VoiceDisplayLabel(std::string(voice));
 }
 
 class TextToSpeechJob final : public Job
@@ -148,63 +63,68 @@ class TextToSpeechJob final : public Job
 
    void run() override
    {
-      ov::AnyMap compileProperties;
-      if (!mCache.empty() && mDevice != "CPU")
-      {
-         compileProperties[ov::cache_dir.name()] = mCache;
-      }
-      ov::genai::Text2SpeechPipeline pipeline(mModel.path, mDevice, compileProperties);
-      const auto voicePath = mModel.path / "voices" / std::filesystem::u8path(mVoice + ".bin");
-      if (!std::filesystem::is_regular_file(voicePath))
-      {
-         throw std::runtime_error("The selected voice is not installed");
-      }
-      const ov::Tensor embedding = loadSpeakerEmbedding(voicePath, pipeline.get_speaker_embedding_shape());
+      ov_tts::Synthesizer synthesizer(mModel.path, mDevice, mCache, mVoice);
 
-      ov::AnyMap properties{{"language", mLanguage}};
-
-      std::shared_ptr<AudioData> output;
-      for (size_t index = 0; index < mBlocks.size(); ++index)
+      // The blocks of a group make one output, in the order of the groups' first blocks.
+      std::vector<size_t> groups;
+      for (const auto &block : mBlocks)
       {
-         if (cancelled())
+         if (std::find(groups.begin(), groups.end(), block.group) == groups.end())
          {
-            return;
+            groups.push_back(block.group);
          }
-         auto generated = pipeline.generate(mBlocks[index].text, embedding, properties);
-         if (generated.speeches.empty() || generated.output_sample_rate == 0)
+      }
+
+      uint32_t sampleRate = 0;
+      size_t done = 0;
+      std::vector<std::shared_ptr<AudioData>> outputs;
+      for (const size_t group : groups)
+      {
+         std::shared_ptr<AudioData> output;
+         for (const auto &block : mBlocks)
+         {
+            if (block.group != group)
+            {
+               continue;
+            }
+            if (cancelled())
+            {
+               return;
+            }
+            const auto speech = synthesizer.Generate(block.text, mLanguage);
+            if (sampleRate == 0)
+            {
+               sampleRate = speech.sample_rate;
+            }
+            else if (sampleRate != speech.sample_rate)
+            {
+               throw std::runtime_error("Text-to-speech sample rate changed during generation");
+            }
+            if (!output)
+            {
+               output = std::make_shared<AudioData>(mChannelCount, sampleRate);
+            }
+
+            auto &samples = *output->samples[0];
+            const size_t requestedStart = static_cast<size_t>(std::llround(block.start * output->sampleRate));
+            samples.resize(std::max(samples.size(), requestedStart), 0.0F);
+            samples.insert(samples.end(), speech.samples.begin(), speech.samples.end());
+            setProgress(static_cast<double>(++done) / mBlocks.size());
+         }
+         if (!output || output->samples[0]->empty())
          {
             throw std::runtime_error("Text-to-speech generation returned no audio");
          }
-         const auto &waveform = generated.speeches[0];
-         if (waveform.get_element_type() != ov::element::f32)
+         for (uint32_t channel = 1; channel < output->channelCount; ++channel)
          {
-            throw std::runtime_error("Text-to-speech generation returned unsupported audio");
+            output->samples[channel] = output->samples[0];
          }
-         if (!output)
-         {
-            output = std::make_shared<AudioData>(mChannelCount, generated.output_sample_rate);
-         }
-         else if (output->sampleRate != generated.output_sample_rate)
-         {
-            throw std::runtime_error("Text-to-speech sample rate changed during generation");
-         }
-
-         auto &samples = *output->samples[0];
-         const size_t requestedStart = static_cast<size_t>(std::llround(mBlocks[index].start * output->sampleRate));
-         samples.resize(std::max(samples.size(), requestedStart), 0.0F);
-         const auto *begin = waveform.data<const float>();
-         samples.insert(samples.end(), begin, begin + waveform.get_size());
-         setProgress(static_cast<double>(index + 1) / mBlocks.size());
+         outputs.push_back(std::move(output));
       }
-      if (!output || output->samples[0]->empty())
+      for (auto &output : outputs)
       {
-         throw std::runtime_error("Text-to-speech generation returned no audio");
+         addOutput("Text-to-Speech", std::move(output));
       }
-      for (uint32_t channel = 1; channel < output->channelCount; ++channel)
-      {
-         output->samples[channel] = output->samples[0];
-      }
-      addOutput("Text-to-Speech", std::move(output));
    }
 
  private:
@@ -260,12 +180,12 @@ std::vector<std::string> textToSpeechVoices(const std::string &root, const std::
 Job *createTextToSpeechJob(const std::string &root, const std::string &model, const std::string &device,
                            const std::string &cacheFolder, bool cacheEnabled, const std::string &voice,
                            const std::string &language, uint32_t channelCount,
-                           const std::vector<std::pair<double, std::string>> &blocks)
+                           const std::vector<std::tuple<size_t, double, std::string>> &blocks)
 {
    std::vector<TextBlock> textBlocks;
    for (const auto &block : blocks)
    {
-      textBlocks.push_back({block.first, block.second});
+      textBlocks.push_back({std::get<0>(block), std::get<1>(block), std::get<2>(block)});
    }
    return new TextToSpeechJob(installedModel("text-to-speech", root, model), device,
                               cacheEnabled ? cacheFolder : std::string{}, voice, language, channelCount,

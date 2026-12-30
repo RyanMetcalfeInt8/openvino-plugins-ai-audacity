@@ -41,120 +41,10 @@
 
 #include <openvino/openvino.hpp>
 #include "openvino/genai/automatic_speech_recognition/pipeline.hpp"
-#ifdef OPENVINO_GENAI_ENABLE_VAD
-// Experimental OpenVINO GenAI API, not in every GenAI build. See OPENVINO_GENAI_ENABLE_VAD in CMakeLists.txt.
-#include "openvino/genai/automatic_speech_recognition/voice_activity_detector.hpp"
-#endif
+#include "speech_to_text/asr_runner.h"
 
 #include "OVModelManagerUI.h"
 
-struct ovgenai_whisper_lang_entry
-{
-   std::string lang_full_string;
-   std::string lang_code_string;
-};
-
-static const std::vector< ovgenai_whisper_lang_entry > g_lang_entries = {
-    { "english", "<|en|>" },
-    { "afrikaans", "<|af|>" },
-    { "albanian", "<|sq|>" },
-    { "amharic", "<|am|>" },
-    { "arabic", "<|ar|>" },
-    { "armenian", "<|hy|>" },
-    { "assamese", "<|as|>" },
-    { "azerbaijani", "<|az|>" },
-    { "bashkir", "<|ba|>" },
-    { "basque", "<|eu|>" },
-    { "belarusian", "<|be|>" },
-    { "bengali", "<|bn|>" },
-    { "bosnian", "<|bs|>" },
-    { "breton", "<|br|>" },
-    { "bulgarian", "<|bg|>" },
-    { "catalan", "<|ca|>" },
-    { "chinese", "<|zh|>" },
-    { "croatian", "<|hr|>" },
-    { "czech", "<|cs|>" },
-    { "danish", "<|da|>" },
-    { "dutch", "<|nl|>" },
-    { "estonian", "<|et|>" },
-    { "faroese", "<|fo|>" },
-    { "finnish", "<|fi|>" },
-    { "french", "<|fr|>" },
-    { "galician", "<|gl|>" },
-    { "georgian", "<|ka|>" },
-    { "german", "<|de|>" },
-    { "greek", "<|el|>" },
-    { "gujarati", "<|gu|>" },
-    { "haitian creole", "<|ht|>" },
-    { "hausa", "<|ha|>" },
-    { "hawaiian", "<|haw|>" },
-    { "hebrew", "<|he|>" },
-    { "hindi", "<|hi|>" },
-    { "hungarian", "<|hu|>" },
-    { "icelandic", "<|is|>" },
-    { "indonesian", "<|id|>" },
-    { "italian", "<|it|>" },
-    { "japanese", "<|ja|>" },
-    { "javanese", "<|jw|>" },
-    { "kannada", "<|kn|>" },
-    { "kazakh", "<|kk|>" },
-    { "khmer", "<|km|>" },
-    { "korean", "<|ko|>" },
-    { "lao", "<|lo|>" },
-    { "latin", "<|la|>" },
-    { "latvian", "<|lv|>" },
-    { "lingala", "<|ln|>" },
-    { "lithuanian", "<|lt|>" },
-    { "luxembourgish", "<|lb|>" },
-    { "macedonian", "<|mk|>" },
-    { "malagasy", "<|mg|>" },
-    { "malay", "<|ms|>" },
-    { "malayalam", "<|ml|>" },
-    { "maltese", "<|mt|>" },
-    { "maori", "<|mi|>" },
-    { "marathi", "<|mr|>" },
-    { "mongolian", "<|mn|>" },
-    { "myanmar", "<|my|>" },
-    { "nepali", "<|ne|>" },
-    { "norwegian", "<|no|>" },
-    { "nynorsk", "<|nn|>" },
-    { "occitan", "<|oc|>" },
-    { "pashto", "<|ps|>" },
-    { "persian", "<|fa|>" },
-    { "polish", "<|pl|>" },
-    { "portuguese", "<|pt|>" },
-    { "punjabi", "<|pa|>" },
-    { "romanian", "<|ro|>" },
-    { "russian", "<|ru|>" },
-    { "sanskrit", "<|sa|>" },
-    { "serbian", "<|sr|>" },
-    { "shona", "<|sn|>" },
-    { "sindhi", "<|sd|>" },
-    { "sinhala", "<|si|>" },
-    { "slovak", "<|sk|>" },
-    { "slovenian", "<|sl|>" },
-    { "somali", "<|so|>" },
-    { "spanish", "<|es|>" },
-    { "sundanese", "<|su|>" },
-    { "swahili", "<|sw|>" },
-    { "swedish", "<|sv|>" },
-    { "tagalog", "<|tl|>" },
-    { "tajik", "<|tg|>" },
-    { "tamil", "<|ta|>" },
-    { "tatar", "<|tt|>" },
-    { "telugu", "<|te|>" },
-    { "thai", "<|th|>" },
-    { "tibetan", "<|bo|>" },
-    { "turkish", "<|tr|>" },
-    { "turkmen", "<|tk|>" },
-    { "ukrainian", "<|uk|>" },
-    { "urdu", "<|ur|>" },
-    { "uzbek", "<|uz|>" },
-    { "vietnamese", "<|vi|>" },
-    { "welsh", "<|cy|>" },
-    { "yiddish", "<|yi|>" },
-    { "yoruba", "<|yo|>" },
-};
 
 const ComponentInterfaceSymbol EffectOVSpeechToTextGenAI::Symbol
 { wxT("Whisper Transcription"), XO("Speech-to-Text") };
@@ -203,9 +93,9 @@ EffectOVSpeechToTextGenAI::EffectOVSpeechToTextGenAI()
    }
 
    mSupportedLanguages.push_back("auto");
-   for (auto &e : g_lang_entries)
+   for (auto &language : ov_asr::Languages())
    {
-      mSupportedLanguages.push_back(e.lang_full_string);
+      mSupportedLanguages.push_back(language.name);
    }
 
    for (auto &l : mSupportedLanguages)
@@ -240,6 +130,12 @@ EffectType EffectOVSpeechToTextGenAI::GetType() const
 
 bool EffectOVSpeechToTextGenAI::Process(EffectInstance&, EffectSettings&)
 {
+   // The loaded model is only kept for the tracks of this run.
+   struct ReleasePipeline {
+      EffectOVSpeechToTextGenAI& effect;
+      ~ReleasePipeline() { effect.mPipeline.reset(); }
+   } releasePipeline{ *this };
+
    try
    {
       mIsCancelled = false;
@@ -265,17 +161,17 @@ bool EffectOVSpeechToTextGenAI::Process(EffectInstance&, EffectSettings&)
       // Determine the total time (in samples) used by all of the target tracks
       sampleCount totalTime = 0;
 
-      //maybe this needs to be in the trackRange loop? The behavior right now is that it will
-      // iterate through all selected tracks and dump all of the results in the same label
-      // track... which isn't great.
-      std::shared_ptr<AddedAnalysisTrack> addedTrack0;
-      std::shared_ptr<AddedAnalysisTrack> addedTrack1;
+      // Every selected audio track gets a label track of its own: the label tracks of all of the tracks (named after them,
+      // if there are several) are added when the transcription of the track is done, and committed at the end.
+      std::vector<std::shared_ptr<AddedAnalysisTrack>> addedLabelTracks;
 
-      LabelTrack* lt0{};
-      std::string label_track_name = "Transcription";
-
-      label_track_name = label_track_name + "(" + model_variant + ")";
-      addedTrack0 = (MyAddAnalysisTrack(*this, label_track_name)), lt0 = addedTrack0->get();
+      const std::string label_track_base_name = "Transcription(" + model_variant + ")";
+      size_t selected_track_count = 0;
+      for (auto pOutWaveTrack : outputs.Get().Selected<WaveTrack>())
+      {
+         (void)pOutWaveTrack;
+         ++selected_track_count;
+      }
 
       //resample all tracks to 16khz
       for (auto pOutWaveTrack : outputs.Get().Selected<WaveTrack>())
@@ -313,11 +209,20 @@ bool EffectOVSpeechToTextGenAI::Process(EffectInstance&, EffectSettings&)
       //finally, run whisper
       for (auto pOutWaveTrack : outputs.Get().Selected<WaveTrack>())
       {
-         bGoodResult = ProcessSpeechToText(pOutWaveTrack, lt0);
+         std::string label_track_name = label_track_base_name;
+         if (selected_track_count > 1)
+         {
+            label_track_name += " - " + audacity::ToUTF8(pOutWaveTrack->GetName());
+         }
+         auto addedLabelTrack = MyAddAnalysisTrack(*this, wxString::FromUTF8(label_track_name));
+         addedLabelTracks.push_back(addedLabelTrack);
+
+         bGoodResult = ProcessSpeechToText(pOutWaveTrack, addedLabelTrack->get());
 
          if (!bGoodResult || mIsCancelled)
             break;
       }
+
 
       //we intentionally do not commit. We made changes (sample rate, stereo-to-mono) to the input tracks that
       // we want to throw away.
@@ -326,9 +231,8 @@ bool EffectOVSpeechToTextGenAI::Process(EffectInstance&, EffectSettings&)
       if (bGoodResult && !mIsCancelled)
       {
          // No cancellation, so commit the addition of the track.
-         addedTrack0->Commit();
-         if (addedTrack1)
-            addedTrack1->Commit();
+         for (auto& addedLabelTrack : addedLabelTracks)
+            addedLabelTrack->Commit();
       }
 
       return bGoodResult;
@@ -452,221 +356,21 @@ bool EffectOVSpeechToTextGenAI::UpdateProgress(double perc)
 
 namespace {
 
-// A label produced by a transcription run. Times are in seconds, relative to the
-// start of the audio that was handed to Transcribe().
-struct AsrLabelEntry
-{
-   double start_ts;
-   double end_ts;
-   std::string text;
-};
-
-// Shared state between the worker thread (that runs Whisper) and the UI polling loop.
-struct AsrRunContext
-{
-   std::mutex& mutex;
-   bool& is_cancelled;
-   float& progress_frac;
-   std::string& progress_message;
-
-   bool IsCancelled() const
-   {
-      std::lock_guard<std::mutex> guard(mutex);
-      return is_cancelled;
-   }
-
-   // Sets the progress fraction and returns true if the user cancelled.
-   bool UpdateProgress(double perc) const
-   {
-      std::lock_guard<std::mutex> guard(mutex);
-      progress_frac = static_cast<float>(perc);
-      return is_cancelled;
-   }
-
-   void SetMessage(const std::string& message) const
-   {
-      std::lock_guard<std::mutex> guard(mutex);
-      progress_message = message;
-   }
-};
-
-// Used when VAD is *not* enabled. ASRPipeline processes the audio in 30-second chunks, and
-// this streamer gets called back once per chunk, which is used to estimate progress.
-class ProgressEstimatingStreamer : public ov::genai::StreamerBase
-{
-public:
-   ProgressEstimatingStreamer(const AsrRunContext& ctx, size_t total_samples)
-   : _ctx(ctx) {
-
-      //first calculate the total time in seconds
-      size_t total_time = total_samples / 16000;
-      if ((total_time % 30) != 0)
-      {
-         total_time = ((total_time / 30) + 1) * 30;
-      }
-
-      _total_expected_callbacks = (total_time / 30) + 1;
-
-   }
-   ov::genai::StreamingStatus write(int64_t token) override {
-      return ov::genai::StreamingStatus::RUNNING;
-   }
-
-   ov::genai::StreamingStatus write(const std::vector<int64_t>& tokens) override {
-      _n_write_calls++;
-      double perc_complete = static_cast<double>(_n_write_calls) / static_cast<double>(_total_expected_callbacks);
-
-      if (perc_complete > 1) {
-         perc_complete = 1;
-      }
-
-      auto bCancelled = _ctx.UpdateProgress(perc_complete);
-      if (bCancelled) {
-         return ov::genai::StreamingStatus::CANCEL;
-      }
-      return ov::genai::StreamingStatus::RUNNING;
-   }
-
-   void end() override {
-   }
-
-private:
-   AsrRunContext _ctx;
-   int _total_expected_callbacks;
-   int _n_write_calls = 0;
-};
-
-// Used when VAD is enabled. Progress is tracked per VAD segment, so this streamer
-// only exists to allow cancelling an in-flight ASRPipeline::generate() call.
-class CancelOnlyStreamer : public ov::genai::StreamerBase
-{
-public:
-   explicit CancelOnlyStreamer(const AsrRunContext& ctx)
-   : _ctx(ctx) {}
-
-   ov::genai::StreamingStatus write(int64_t token) override {
-      return ov::genai::StreamingStatus::RUNNING;
-   }
-
-   ov::genai::StreamingStatus write(const std::vector<int64_t>& tokens) override {
-      return _ctx.IsCancelled() ? ov::genai::StreamingStatus::CANCEL : ov::genai::StreamingStatus::RUNNING;
-   }
-
-   void end() override {}
-
-private:
-   AsrRunContext _ctx;
-};
-
 // Returns the path of the first installed VAD model (as reported by the model manager),
 // or an empty string if none are installed.
 std::string FindInstalledVadModelPath()
 {
-#ifdef OPENVINO_GENAI_ENABLE_VAD
-   auto collection = OVModelManager::instance().GetModelCollection(OVModelManager::VadName());
-   for (const auto& model_info : collection->models) {
-      if (model_info && model_info->installed) {
-         return model_info->installation_path;
+   if (ov_asr::VadSupported()) {
+      auto collection = OVModelManager::instance().GetModelCollection(OVModelManager::VadName());
+      for (const auto& model_info : collection->models) {
+         if (model_info && model_info->installed) {
+            return model_info->installation_path;
+         }
       }
    }
-#endif
    // Without VAD support in the build, this acts as if no VAD model is installed (the UI greys out the VAD check box).
    return {};
 }
-
-struct VadParams
-{
-   int max_end_silence_ms;
-   int max_segment_ms;
-   float speech_noise_threshold;
-};
-
-// Transcribe the entire audio in one ASRPipeline::generate() call. Labels come from the
-// timestamps that Whisper itself generates. (config.return_timestamps must be true)
-std::vector<AsrLabelEntry> RunAsrWholeSelection(
-   const AsrRunContext& ctx,
-   ov::genai::ASRPipeline& pipeline,
-   const ov::genai::ASRGenerationConfig& config,
-   const std::vector<float>& mono_samples)
-{
-   OVLocaleWorkaround wa;
-
-   ctx.SetMessage("Running Speech-to-Text using OpenVINO");
-   auto streamer = std::make_shared< ProgressEstimatingStreamer >(ctx, mono_samples.size());
-   auto result = pipeline.generate(mono_samples, config, streamer);
-
-   std::vector<AsrLabelEntry> entries;
-   if (result.chunks && !result.chunks->empty()) {
-      for (const auto& chunk : result.chunks->front()) {
-         entries.push_back({ chunk.start_ts, chunk.end_ts, chunk.text });
-      }
-   }
-   return entries;
-}
-
-#ifdef OPENVINO_GENAI_ENABLE_VAD
-// Run VAD over the audio, then transcribe each detected speech segment separately. Labels come
-// exclusively from the VAD timestamps. (config.return_timestamps should be false)
-std::vector<AsrLabelEntry> RunAsrWithVad(
-   const AsrRunContext& ctx,
-   ov::genai::ASRPipeline& pipeline,
-   const ov::genai::ASRGenerationConfig& config,
-   const std::vector<float>& mono_samples,
-   const std::string& vad_model_path,
-   const VadParams& vad_params)
-{
-   OVLocaleWorkaround wa;
-
-   ctx.SetMessage("Detecting speech (VAD)");
-
-   // 1. Run VAD over the whole selection. Timestamps are in seconds relative to mono_samples[0].
-   std::vector<ov::genai::SpeechTimestamp> vad_segments;
-   {
-      ov::genai::VAD vad(vad_model_path, "CPU");
-      auto vad_results = vad.get_speech_timestamps(
-         mono_samples,
-         ov::genai::max_end_silence_time_ms(static_cast<size_t>(vad_params.max_end_silence_ms)),
-         ov::genai::max_single_segment_time_ms(static_cast<size_t>(vad_params.max_segment_ms)),
-         ov::genai::speech_noise_threshold(static_cast<double>(vad_params.speech_noise_threshold)));
-      if (!vad_results.empty())
-         vad_segments = std::move(vad_results.front());
-   }
-
-   std::cout << "VAD found " << vad_segments.size() << " speech segment(s)" << std::endl;
-
-   // 2. Transcribe each VAD segment separately.
-   auto streamer = std::make_shared< CancelOnlyStreamer >(ctx);
-   std::vector<AsrLabelEntry> entries;
-   const size_t total_segments = vad_segments.size();
-   for (size_t i = 0; i < total_segments; i++)
-   {
-      if (ctx.IsCancelled())
-         break;
-
-      ctx.SetMessage("Running Speech-to-Text using OpenVINO (segment " +
-         std::to_string(i + 1) + " of " + std::to_string(total_segments) + ")");
-
-      const auto& seg = vad_segments[i];
-      size_t s0 = static_cast<size_t>(std::max(0.0, seg.start_ts) * 16000.0);
-      size_t s1 = static_cast<size_t>(std::max(0.0, seg.end_ts) * 16000.0);
-      s0 = std::min(s0, mono_samples.size());
-      s1 = std::min(s1, mono_samples.size());
-      if (s1 <= s0)
-         continue;
-
-      std::vector<float> segment_audio(mono_samples.begin() + s0, mono_samples.begin() + s1);
-
-      auto result = pipeline.generate(segment_audio, config, streamer);
-
-      std::string text = result.texts.empty() ? std::string{} : result.texts.front();
-      entries.push_back({ seg.start_ts, seg.end_ts, std::move(text) });
-
-      ctx.UpdateProgress(static_cast<double>(i + 1) / static_cast<double>(total_segments));
-   }
-
-   return entries;
-}
-#endif // OPENVINO_GENAI_ENABLE_VAD
 
 } // anonymous namespace
 
@@ -705,7 +409,19 @@ bool EffectOVSpeechToTextGenAI::Transcribe(std::vector<float>& mono_samples, Lab
       properties = { ov::cache_dir(cache_path) };
    }
 
+   // The model stays loaded for the tracks of one run (Process() releases it).
+   std::string pipeline_key = model_path + "|" + device_name;
+   if (properties.count(ov::cache_dir.name())) {
+      pipeline_key += "|" + properties.at(ov::cache_dir.name()).as<std::string>();
+   }
+   if (mPipeline && mPipelineKey == pipeline_key)
    {
+      pipeline = mPipeline;
+   }
+   else
+   {
+      mPipeline.reset();
+
       std::future_status status;
       float total_time = 0.f;
 
@@ -731,6 +447,8 @@ bool EffectOVSpeechToTextGenAI::Transcribe(std::vector<float>& mono_samples, Lab
       } while (status != std::future_status::ready);
 
       pipeline = init_pipeline_fut.get();
+      mPipeline = pipeline;
+      mPipelineKey = pipeline_key;
    }
 
    if (!pipeline)
@@ -738,66 +456,34 @@ bool EffectOVSpeechToTextGenAI::Transcribe(std::vector<float>& mono_samples, Lab
       throw std::runtime_error("Speech recognition pipeline creation / initialization failed");
    }
 
-   ov::genai::ASRGenerationConfig config = pipeline->get_generation_config();
-   config.max_new_tokens = SIZE_MAX;
+   // What to transcribe and how. The generation settings, the whole-selection and VAD transcription are shared with the
+   // Audacity 4 extension: speech_to_text/asr_runner.h
+   ov_asr::Options asr_options;
+   asr_options.device = device_name;
+   asr_options.initial_prompt = mInitialPrompt;
+   asr_options.hotwords = mHotwords;
 
-   if (config.is_multilingual)
+   std::string slang = mSupportedLanguages[m_languageSelectionChoice];
+   if (slang != "auto")
    {
-      std::string slang = mSupportedLanguages[m_languageSelectionChoice];
-      if (slang == "auto")
+      const auto* language = ov_asr::FindLanguage(slang);
+      if (!language)
       {
-         config.language = std::optional<std::string>{};
-
-         std::cout << "config.language = {} (auto)" << std::endl;
+         throw std::runtime_error("Invalid language selection!");
       }
-      else
-      {
-         bool bFound = false;
-         for (auto& e : g_lang_entries)
-         {
-            if (slang == e.lang_full_string)
-            {
-               bFound = true;
-               config.language = e.lang_code_string;
-               break;
-            }
-         }
-
-         if (!bFound)
-         {
-            throw std::runtime_error("Invalid language selection!");
-         }
-
-         std::cout << "config.language = " << *config.language << std::endl;
-      }
-
-      std::string smode = mSupportedModes[m_modeSelectionChoice];
-      config.task = smode;
-      std::cout << "config.task = " << *config.task << std::endl;
+      asr_options.language = language->code;
+      std::cout << "language = " << asr_options.language << std::endl;
    }
+   asr_options.task = mSupportedModes[m_modeSelectionChoice];
+   std::cout << "task = " << asr_options.task << std::endl;
 
-   // Note: initial prompt is not supported for NPU yet.
-   if (!mInitialPrompt.empty() && device_name != "NPU")
-   {
-      std::cout << "Setting config.initial_prompt: " << mInitialPrompt << std::endl;
-      config.initial_prompt = mInitialPrompt;
-   }
-
-   // Note: hotwords is not supported for NPU yet.
-   if (!mHotwords.empty() && device_name != "NPU")
-   {
-      std::cout << "Setting config.hotwords: " << mHotwords << std::endl;
-      config.hotwords = mHotwords;
-   }
-
-   AsrRunContext ctx{ mMutex, mIsCancelled, mProgressFrac, mProgMessage };
-   mProgressFrac = 0.0;
-   mProgMessage = "Running Speech-to-Text using OpenVINO";
-
-   std::function< std::vector<AsrLabelEntry>() > run_task;
-#ifdef OPENVINO_GENAI_ENABLE_VAD
    if (mUseVad)
    {
+      if (!ov_asr::VadSupported())
+      {
+         throw std::runtime_error("Voice Activity Detection is not supported by this build.");
+      }
+
       auto vad_model_path = FindInstalledVadModelPath();
       if (vad_model_path.empty())
       {
@@ -806,30 +492,36 @@ bool EffectOVSpeechToTextGenAI::Transcribe(std::vector<float>& mono_samples, Lab
       }
       std::cout << "vad_model_path = " << vad_model_path << std::endl;
 
-      // Label times come exclusively from VAD, so Whisper timestamps are not needed.
-      config.return_timestamps = false;
-
-      const VadParams vad_params{ mVadMaxEndSilenceMs, mVadMaxSegmentMs, mVadSpeechNoiseThreshold };
-      run_task = [&ctx, &pipeline, &config, &mono_samples, vad_model_path, vad_params]() {
-         return RunAsrWithVad(ctx, *pipeline, config, mono_samples, vad_model_path, vad_params);
-      };
-   }
-   else
-#else
-   if (mUseVad)
-   {
-      throw std::runtime_error("Voice Activity Detection is not supported by this build.");
-   }
-#endif
-   {
-      config.return_timestamps = true;
-
-      run_task = [&ctx, &pipeline, &config, &mono_samples]() {
-         return RunAsrWholeSelection(ctx, *pipeline, config, mono_samples);
-      };
+      ov_asr::VadOptions vad;
+      vad.model_path = vad_model_path;
+      vad.max_end_silence_ms = static_cast<size_t>(mVadMaxEndSilenceMs);
+      vad.max_segment_ms = static_cast<size_t>(mVadMaxSegmentMs);
+      vad.speech_noise_threshold = mVadSpeechNoiseThreshold;
+      asr_options.vad = vad;
    }
 
-   auto asr_parallel_run_future = std::async(std::launch::async, run_task);
+   // The transcription runs on a worker thread, and the UI polls the state that it updates here.
+   mProgressFrac = 0.0;
+   mProgMessage = "Running Speech-to-Text using OpenVINO";
+
+   ov_asr::Callbacks asr_callbacks;
+   asr_callbacks.progress = [this](double perc) {
+      std::lock_guard<std::mutex> guard(mMutex);
+      mProgressFrac = static_cast<float>(perc);
+   };
+   asr_callbacks.message = [this](const std::string& message) {
+      std::lock_guard<std::mutex> guard(mMutex);
+      mProgMessage = message;
+   };
+   asr_callbacks.cancelled = [this]() {
+      std::lock_guard<std::mutex> guard(mMutex);
+      return mIsCancelled;
+   };
+
+   auto asr_parallel_run_future = std::async(std::launch::async, [&pipeline, &mono_samples, &asr_options, &asr_callbacks]() {
+      OVLocaleWorkaround wa;
+      return ov_asr::Transcribe(*pipeline, mono_samples, asr_options, asr_callbacks);
+   });
 
    std::future_status status;
    do {
@@ -846,17 +538,11 @@ bool EffectOVSpeechToTextGenAI::Transcribe(std::vector<float>& mono_samples, Lab
 
    } while (status != std::future_status::ready);
 
-   auto label_entries = asr_parallel_run_future.get();
+   auto label_entries = asr_parallel_run_future.get();   // empty if the user cancelled
 
    // Note: if nothing was transcribed (e.g. silence / no speech detected), there are no labels to add.
    for (auto& entry : label_entries) {
       auto wxText = wxString::FromUTF8(entry.text);
-      if (mUseVad)
-      {
-         wxText = wxText.Trim(true).Trim(false);
-         if (wxText.empty())
-            continue;
-      }
 
       lt0->AddLabel(SelectedRegion(entry.start_ts + start_time, entry.end_ts + start_time), wxText);
    }

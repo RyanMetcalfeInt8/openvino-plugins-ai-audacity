@@ -13,27 +13,32 @@ function voiceChoices(library, model) {
     return result
 }
 
-function selectedLabelBlocks(selection) {
-    const labels = []
+// The text of each selected label track that has any: touching labels are joined, as in the AU3 plugin. Every label track
+// is speech of its own, so each one gets a track of its own: [{ name, start, blocks: [{ start, end, text }] }].
+function selectedLabelGroups(selection) {
+    const groups = []
     for (const track of selection.labelTracks) {
+        const labels = []
         for (const label of track.labels) {
             if (label.text)
                 labels.push({ start: label.start, end: label.end, text: label.text })
         }
-    }
-    labels.sort((left, right) => left.start - right.start || left.end - right.end)
+        labels.sort((left, right) => left.start - right.start || left.end - right.end)
 
-    const result = []
-    for (const label of labels) {
-        const previous = result[result.length - 1]
-        if (previous && Math.abs(previous.end - label.start) <= 0.000001) {
-            previous.end = Math.max(previous.end, label.end)
-            previous.text += label.text
-        } else {
-            result.push(label)
+        const blocks = []
+        for (const label of labels) {
+            const previous = blocks[blocks.length - 1]
+            if (previous && Math.abs(previous.end - label.start) <= 0.000001) {
+                previous.end = Math.max(previous.end, label.end)
+                previous.text += label.text
+            } else {
+                blocks.push(label)
+            }
         }
+        if (blocks.length)
+            groups.push({ name: track.name, start: blocks[0].start, blocks })
     }
-    return result
+    return groups
 }
 
 // Like the AU3 plugin: "Selected labels" is only offered while a label track is selected.
@@ -127,20 +132,22 @@ function createEffect() {
             mark("selection")
             const selection = edit.selection
             mark("blocks")
-            const blocks = values.textSource === "labels"
-                ? selectedLabelBlocks(selection)
-                : [{ start: selection.start, end: selection.end, text: values.text }]
-            if (!blocks.length)
+            const groups = values.textSource === "labels"
+                ? selectedLabelGroups(selection)
+                : [{ name: "Text-to-Speech", start: selection.start, blocks: [{ start: selection.start, end: selection.end, text: values.text }] }]
+            if (!groups.length)
                 throw new Error("No selected labels contain text")
-            const baseStart = blocks[0].start
             mark("tracks")
             const tracks = selection.audioTracks
             const channelCount = tracks.length ? tracks[0].channelCount : 1
             mark("arguments")
-            // The text goes in blocks: each starts at its time, relative to the first.
+            // The text goes in blocks: each starts at its time, relative to the first of its group (a label track). The speech
+            // of each group is a result of its own.
             const extra = ["channels", channelCount]
-            for (const block of blocks)
-                extra.push("textStart", block.start - baseStart, "text", block.text)
+            groups.forEach((group, groupIndex) => {
+                for (const block of group.blocks)
+                    extra.push("textGroup", groupIndex, "textStart", block.start - group.start, "text", block.text)
+            })
 
             mark("effects.start")
             activeJob = common.startEffect(library, definition, values, extra)
@@ -150,17 +157,20 @@ function createEffect() {
                 () => {
                     try {
                         mark("output")
-                        if (cancelled || library.dispatch("job.outputCount", [activeJob]) !== 1)
+                        if (cancelled || library.dispatch("job.outputCount", [activeJob]) !== groups.length)
                             return false
-                        const output = library.dispatch("job.output", [activeJob, 0])
-                        try {
-                            mark("writeAudio")
-                            common.writeAudio(library, edit, output, {
-                                name: "Text-to-Speech",
-                                start: baseStart
-                            })
-                        } finally {
-                            common.destroy(library, output)
+                        for (let index = 0; index < groups.length; ++index) {
+                            const output = library.dispatch("job.output", [activeJob, index])
+                            try {
+                                mark("writeAudio")
+                                // With several label tracks, each result track is named after its label track.
+                                common.writeAudio(library, edit, output, {
+                                    name: groups.length > 1 && groups[index].name ? groups[index].name : "Text-to-Speech",
+                                    start: groups[index].start
+                                })
+                            } finally {
+                                common.destroy(library, output)
+                            }
                         }
                         edit.commit()
                         return true

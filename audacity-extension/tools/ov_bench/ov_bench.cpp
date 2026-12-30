@@ -683,6 +683,54 @@ std::string loadText(const fs::path &path)
    return text;
 }
 
+// A text file is one block of text, or several: a line with only "---" starts the next block (spoken right after the
+// previous one), and a line with only "===" starts the next group, which is a separate output (like another label track).
+// Without those lines, the whole file is one block.
+void addTextBlocks(Arguments &args, const std::string &text)
+{
+   std::vector<std::pair<size_t, std::string>> blocks; // group, text
+   size_t group = 0;
+   std::string current;
+   auto flush = [&] {
+      blocks.emplace_back(group, current);
+      current.clear();
+   };
+   std::istringstream lines(text);
+   std::string line;
+   bool grouped = false;
+   while (std::getline(lines, line))
+   {
+      std::string trimmed = line;
+      while (!trimmed.empty() && (trimmed.back() == '\r' || trimmed.back() == ' ' || trimmed.back() == '\t')) trimmed.pop_back();
+      if (trimmed == "---")
+      {
+         flush();
+      }
+      else if (trimmed == "===")
+      {
+         flush();
+         ++group;
+         grouped = true;
+      }
+      else
+      {
+         current += line + "\n";
+      }
+   }
+   flush();
+   if (blocks.size() == 1)
+   {
+      args.add("textStart").add(0.0).add("text").add(text);
+      return;
+   }
+   for (const auto &block : blocks)
+   {
+      if (block.second.find_first_not_of(" \t\r\n") == std::string::npos) continue;
+      if (grouped) args.add("textGroup").add(static_cast<double>(block.first));
+      args.add("textStart").add(0.0).add("text").add(block.second);
+   }
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Running
 
@@ -773,7 +821,7 @@ void runOne(Library &library, const Options &options, const EffectInfo &effect, 
       std::unique_ptr<NativeAudioHandle> audio;
       if (effect.textInput)
       {
-         args.add("textStart").add(0.0).add("text").add(loadText(input));
+         addTextBlocks(args, loadText(input));
       }
       else
       {
@@ -825,6 +873,7 @@ void runOne(Library &library, const Options &options, const EffectInfo &effect, 
       const fs::path folder = options.out / effect.id / safeName(model) / safeName(device + tag);
       const std::string stem = safeName(utf8(input.stem())) + (repeat > 1 ? ".r" + std::to_string(repeat) : "");
       const size_t count = static_cast<size_t>(library.numberCall("job.outputCount", Arguments().object(job)));
+      std::map<std::string, size_t> namesSeen; // outputs with the same name (one for each group of text) get a number
       for (size_t index = 0; index < count; ++index)
       {
          void *output = library.call("job.output", Arguments().object(job).add(index)).value.as_object;
@@ -834,7 +883,9 @@ void runOne(Library &library, const Options &options, const EffectInfo &effect, 
          record.outputSeconds = std::max(record.outputSeconds, result.seconds());
          if (options.saveOutputs)
          {
-            const fs::path file = folder / (stem + "." + (name.empty() ? "output" + std::to_string(index) : safeName(name)) + ".wav");
+            const size_t sameName = namesSeen[name]++;
+            const fs::path file = folder / (stem + "." + (name.empty() ? "output" + std::to_string(index) : safeName(name)) +
+                                            (sameName ? "." + std::to_string(sameName + 1) : std::string{}) + ".wav");
             writeWav(file, result);
             record.outputs.push_back(utf8(file));
          }

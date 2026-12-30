@@ -31,6 +31,7 @@
 #include "effects/EffectEditor.h"
 #include "OVModelManager.h"
 #include "OVModelManagerUI.h"
+#include "text_to_speech/tts.h"
 
 #include <openvino/openvino.hpp>
 #include "openvino/genai/speech_generation/text2speech_pipeline.hpp"
@@ -39,168 +40,6 @@ const ComponentInterfaceSymbol EffectOVTextToSpeechGenAI::Symbol
 { XO("OpenVINO Text-to-Speech") };
 
 namespace { BuiltinEffectsModule::Registration<EffectOVTextToSpeechGenAI> reg; }
-
-namespace {
-std::string FormatVoiceDisplayLabel(const std::string& voiceName)
-{
-   // Kokoro voice convention: <language><gender>_<name>
-   // Examples: af_heart, bm_george, pf_dora
-   if (voiceName.size() < 4 || voiceName[2] != '_') {
-      return voiceName;
-   }
-
-   const char languageCode = voiceName[0];
-   const char genderCode = voiceName[1];
-
-   std::string language;
-   switch (languageCode) {
-   case 'a': language = "English (US)"; break;
-   case 'b': language = "English (UK)"; break;
-   case 'e': language = "Spanish"; break;
-   case 'f': language = "French"; break;
-   case 'h': language = "Hindi"; break;
-   case 'i': language = "Italian"; break;
-   case 'j': language = "Japanese"; break;
-   case 'p': language = "Portuguese (Brazil)"; break;
-   case 'z': language = "Chinese"; break;
-   default:
-      return voiceName;
-   }
-
-   std::string gender;
-   switch (genderCode) {
-   case 'm': gender = "Male"; break;
-   case 'f': gender = "Female"; break;
-   default:
-      return voiceName;
-   }
-
-   return voiceName + " [" + language + ", " + gender + "]";
-}
-
-bool TryGetVoiceLanguagePrefix(const std::string& voiceName, char& prefix)
-{
-   if (voiceName.size() < 4 || voiceName[2] != '_') {
-      return false;
-   }
-
-   const char candidate = voiceName[0];
-   switch (candidate) {
-   case 'a':
-   case 'b':
-   case 'e':
-   case 'f':
-   case 'h':
-   case 'i':
-   case 'j':
-   case 'p':
-   case 'z':
-      prefix = candidate;
-      return true;
-   default:
-      return false;
-   }
-}
-
-char LanguageCodeToVoicePrefix(const std::string& languageCode)
-{
-   if (languageCode == "en-us") {
-      return 'a';
-   }
-   if (languageCode == "en-gb") {
-      return 'b';
-   }
-   if (languageCode == "es") {
-      return 'e';
-   }
-   if (languageCode == "fr-fr") {
-      return 'f';
-   }
-   if (languageCode == "hi") {
-      return 'h';
-   }
-   if (languageCode == "it") {
-      return 'i';
-   }
-   if (languageCode == "pt-br") {
-      return 'p';
-   }
-   return '\0';
-}
-
-std::vector<std::string> ScanVoicesInModelPath(const std::string& modelPath)
-{
-   const wxString voicesPath = wxFileName(wxString::FromUTF8(modelPath), wxT("voices")).GetFullPath();
-   if (!wxDirExists(voicesPath)) {
-      return {};
-   }
-
-   wxDir voicesDir(voicesPath);
-   wxString fileName;
-   std::vector<std::string> voices;
-   bool hasFile = voicesDir.GetFirst(&fileName, wxT("*.bin"), wxDIR_FILES);
-   while (hasFile) {
-      const wxFileName voiceFile(fileName);
-      voices.push_back(audacity::ToUTF8(voiceFile.GetName()));
-      hasFile = voicesDir.GetNext(&fileName);
-   }
-
-   std::sort(voices.begin(), voices.end());
-   return voices;
-}
-
-wxString FindSpeakerEmbeddingPath(const std::string& modelPath, const std::string& selectedVoice)
-{
-   const wxString voicesPath = wxFileName(wxString::FromUTF8(modelPath), wxT("voices")).GetFullPath();
-   if (!wxDirExists(voicesPath)) {
-      throw std::runtime_error("The selected model folder does not contain a 'voices' directory.");
-   }
-
-   if (!selectedVoice.empty()) {
-      const wxString requestedVoice = wxFileName(voicesPath, wxString::FromUTF8(selectedVoice + ".bin")).GetFullPath();
-      if (wxFileExists(requestedVoice)) {
-         return requestedVoice;
-      }
-   }
-
-   const wxString preferredVoice = wxFileName(voicesPath, wxT("af_heart.bin")).GetFullPath();
-   if (wxFileExists(preferredVoice)) {
-      return preferredVoice;
-   }
-
-   wxDir voicesDir(voicesPath);
-   wxString fileName;
-   if (!voicesDir.GetFirst(&fileName, wxT("*.bin"), wxDIR_FILES)) {
-      throw std::runtime_error("No speaker embedding .bin files were found in the model 'voices' directory.");
-   }
-
-   return wxFileName(voicesPath, fileName).GetFullPath();
-}
-
-size_t ShapeElementCount(const ov::Shape& shape)
-{
-   return std::accumulate(shape.begin(), shape.end(), static_cast<size_t>(1), std::multiplies<size_t>());
-}
-
-ov::Tensor LoadSpeakerEmbeddingTensor(const wxString& speakerEmbeddingPath, const ov::Shape& expectedShape)
-{
-   const size_t expectedElements = ShapeElementCount(expectedShape);
-   const size_t expectedBytes = expectedElements * sizeof(float);
-
-   std::ifstream input(audacity::ToUTF8(speakerEmbeddingPath), std::ios::binary);
-   if (!input) {
-      throw std::runtime_error("Failed to open speaker embedding file: " + audacity::ToUTF8(speakerEmbeddingPath));
-   }
-
-   ov::Tensor speakerEmbedding(ov::element::f32, expectedShape);
-   input.read(reinterpret_cast<char*>(speakerEmbedding.data<float>()), static_cast<std::streamsize>(expectedBytes));
-   if (!input || static_cast<size_t>(input.gcount()) != expectedBytes) {
-      throw std::runtime_error("Speaker embedding file size does not match the expected model embedding shape.");
-   }
-
-   return speakerEmbedding;
-}
-} // namespace
 
 BEGIN_EVENT_TABLE(EffectOVTextToSpeechGenAI, wxEvtHandler)
    EVT_BUTTON(ID_Type_ModelManager, EffectOVTextToSpeechGenAI::OnModelManagerButtonClicked)
@@ -301,14 +140,16 @@ bool EffectOVTextToSpeechGenAI::IsInteractive() const
    return true;
 }
 
-std::vector<EffectOVTextToSpeechGenAI::LabelTextBlock> EffectOVTextToSpeechGenAI::ResolveSelectedLabelTrackBlocks() const
+std::vector<EffectOVTextToSpeechGenAI::LabelTrackBlocks> EffectOVTextToSpeechGenAI::ResolveSelectedLabelTrackBlocks() const
 {
    constexpr double contiguousToleranceSeconds = 1e-6;
    const bool hasTimeSelection = mT1 > mT0;
 
-   std::vector<LabelTextBlock> labels;
+   std::vector<LabelTrackBlocks> result;
 
+   // Each label track is handled on its own, so each one gets its own result track.
    for (const auto labelTrack : mTracks->Selected<LabelTrack>()) {
+      std::vector<LabelTextBlock> labels;
       for (const auto& label : labelTrack->GetLabels()) {
          if (label.title.empty()) {
             continue;
@@ -331,35 +172,40 @@ std::vector<EffectOVTextToSpeechGenAI::LabelTextBlock> EffectOVTextToSpeechGenAI
 
          labels.push_back({ labelStart, labelEnd, audacity::ToUTF8(label.title) });
       }
-   }
 
-   std::sort(labels.begin(), labels.end(),
-      [](const LabelTextBlock& lhs, const LabelTextBlock& rhs) {
-         if (lhs.startTime != rhs.startTime) {
-            return lhs.startTime < rhs.startTime;
+      std::sort(labels.begin(), labels.end(),
+         [](const LabelTextBlock& lhs, const LabelTextBlock& rhs) {
+            if (lhs.startTime != rhs.startTime) {
+               return lhs.startTime < rhs.startTime;
+            }
+            return lhs.endTime < rhs.endTime;
+         });
+
+      LabelTrackBlocks track;
+      track.trackName = audacity::ToUTF8(labelTrack->GetName());
+      for (const auto& label : labels) {
+         if (track.blocks.empty()) {
+            track.blocks.push_back(label);
+            continue;
          }
-         return lhs.endTime < rhs.endTime;
-      });
 
-   std::vector<LabelTextBlock> mergedBlocks;
-   for (const auto& label : labels) {
-      if (mergedBlocks.empty()) {
-         mergedBlocks.push_back(label);
-         continue;
+         auto& previous = track.blocks.back();
+         const bool isContiguous = std::abs(previous.endTime - label.startTime) <= contiguousToleranceSeconds;
+         if (!isContiguous) {
+            track.blocks.push_back(label);
+            continue;
+         }
+
+         previous.endTime = std::max(previous.endTime, label.endTime);
+         previous.text += label.text;
       }
 
-      auto& previous = mergedBlocks.back();
-      const bool isContiguous = std::abs(previous.endTime - label.startTime) <= contiguousToleranceSeconds;
-      if (!isContiguous) {
-         mergedBlocks.push_back(label);
-         continue;
+      if (!track.blocks.empty()) {
+         result.push_back(std::move(track));
       }
-
-      previous.endTime = std::max(previous.endTime, label.endTime);
-      previous.text += label.text;
    }
 
-   return mergedBlocks;
+   return result;
 }
 
 std::string EffectOVTextToSpeechGenAI::ResolvePromptText() const
@@ -438,67 +284,128 @@ bool EffectOVTextToSpeechGenAI::ApplyGeneratedBlocksToTrack(
 bool EffectOVTextToSpeechGenAI::ApplyGeneratedBlocksToNewTrack(
    const std::vector<GeneratedSpeechBlock>& generatedBlocks)
 {
-   if (generatedBlocks.empty() || !mTracks || !mFactory) {
+   return ApplyGeneratedBlocksToNewTracks({ { std::string{}, generatedBlocks } });
+}
+
+bool EffectOVTextToSpeechGenAI::ApplyGeneratedBlocksToNewTracks(
+   const std::vector<GeneratedSpeechTrack>& generatedTracks)
+{
+   if (generatedTracks.empty() || !mTracks || !mFactory) {
       return false;
    }
 
-   EffectOutputTracks outputs { *mTracks, EffectTypeNone, std::nullopt, false };
-
-   auto newOutputTrack = mFactory->Create(floatSample, mProjectRate);
-   newOutputTrack->SetName(mTracks->MakeUniqueTrackName(WaveTrack::GetDefaultAudioTrackNamePreference()));
-   newOutputTrack->SetSelected(true);
-
-   bool appliedToTrack = false;
-   double basePlacementStart = 0.0;
-   double latestPlacedEndAbsolute = std::numeric_limits<double>::lowest();
-   double latestPlacedEndRelative = 0.0;
-
-   for (const auto& block : generatedBlocks) {
-      if (block.speech.empty() || block.sampleRate == 0) {
-         continue;
+   // When no audio track was selected, Audacity added an empty one before this effect started (it does so for every
+   // generator, expecting Generator::Process() to fill it; by now it is selected, and it is the only selected audio track).
+   // The first result goes into that track, so that it isn't left behind empty. (An empty audio track that the user selected
+   // is treated the same way.)
+   bool reuseEmptyTrack = false;
+   {
+      size_t selectedAudioTracks = 0;
+      bool onlySelectedIsEmpty = false;
+      for (auto pWaveTrack : mTracks->Selected<WaveTrack>()) {
+         ++selectedAudioTracks;
+         onlySelectedIsEmpty = (pWaveTrack->GetNumClips() == 0);
       }
+      reuseEmptyTrack = (selectedAudioTracks == 1 && onlySelectedIsEmpty);
+   }
 
-      double placementStart = block.preferredStartTime;
-      if (placementStart < latestPlacedEndAbsolute) {
-         placementStart = latestPlacedEndAbsolute;
-      }
+   std::unique_ptr<EffectOutputTracks> pOutputs;
+   if (reuseEmptyTrack) {
+      pOutputs.reset(new EffectOutputTracks{ *mTracks, GetType(), { { mT0, mT1 } }, true });
+   }
+   else {
+      pOutputs.reset(new EffectOutputTracks{ *mTracks, EffectTypeNone, std::nullopt, false });
+   }
+   EffectOutputTracks& outputs = *pOutputs;
 
-      if (!appliedToTrack) {
-         newOutputTrack->SetRate(block.sampleRate);
-         basePlacementStart = placementStart;
-      }
-      else {
-         const double relativeStart = placementStart - basePlacementStart;
-         const double silenceDuration = relativeStart - latestPlacedEndRelative;
-         if (silenceDuration > 0.0) {
-            newOutputTrack->InsertSilence(latestPlacedEndRelative, silenceDuration);
+   bool appliedToAnyTrack = false;
+
+   for (size_t trackIndex = 0; trackIndex < generatedTracks.size(); ++trackIndex) {
+      const auto& generatedTrack = generatedTracks[trackIndex];
+      const auto& generatedBlocks = generatedTrack.blocks;
+
+      if (reuseEmptyTrack && trackIndex == 0) {
+         WaveTrack* emptyTrack = nullptr;
+         for (auto pWaveTrack : outputs.Get().Selected<WaveTrack>()) {
+            emptyTrack = pWaveTrack;
+            break;
+         }
+
+         if (emptyTrack) {
+            if (ApplyGeneratedBlocksToTrack(*emptyTrack, generatedBlocks)) {
+               if (!generatedTrack.trackName.empty()) {
+                  emptyTrack->SetName(wxString::FromUTF8(generatedTrack.trackName));
+               }
+               appliedToAnyTrack = true;
+            }
+            continue;
          }
       }
 
-      newOutputTrack->Append(
-         0,
-         reinterpret_cast<constSamplePtr>(block.speech.data()),
-         floatSample,
-         block.speech.size(),
-         1,
-         widestSampleFormat);
-      // Materialize the appended block before the next timeline edit,
-      // otherwise later InsertSilence operations can act on stale clip state.
-      newOutputTrack->Flush();
+      auto newOutputTrack = mFactory->Create(floatSample, mProjectRate);
+      // Named after the label track that it was made from, if there are several. Else the default name.
+      newOutputTrack->SetName(generatedTrack.trackName.empty()
+         ? mTracks->MakeUniqueTrackName(WaveTrack::GetDefaultAudioTrackNamePreference())
+         : mTracks->MakeUniqueTrackName(wxString::FromUTF8(generatedTrack.trackName)));
+      newOutputTrack->SetSelected(true);
 
-      const double blockDuration = static_cast<double>(block.speech.size()) / static_cast<double>(block.sampleRate);
-      latestPlacedEndAbsolute = placementStart + blockDuration;
-      latestPlacedEndRelative = latestPlacedEndAbsolute - basePlacementStart;
-      appliedToTrack = true;
+      bool appliedToTrack = false;
+      double basePlacementStart = 0.0;
+      double latestPlacedEndAbsolute = std::numeric_limits<double>::lowest();
+      double latestPlacedEndRelative = 0.0;
+
+      for (const auto& block : generatedBlocks) {
+         if (block.speech.empty() || block.sampleRate == 0) {
+            continue;
+         }
+
+         double placementStart = block.preferredStartTime;
+         if (placementStart < latestPlacedEndAbsolute) {
+            placementStart = latestPlacedEndAbsolute;
+         }
+
+         if (!appliedToTrack) {
+            newOutputTrack->SetRate(block.sampleRate);
+            basePlacementStart = placementStart;
+         }
+         else {
+            const double relativeStart = placementStart - basePlacementStart;
+            const double silenceDuration = relativeStart - latestPlacedEndRelative;
+            if (silenceDuration > 0.0) {
+               newOutputTrack->InsertSilence(latestPlacedEndRelative, silenceDuration);
+            }
+         }
+
+         newOutputTrack->Append(
+            0,
+            reinterpret_cast<constSamplePtr>(block.speech.data()),
+            floatSample,
+            block.speech.size(),
+            1,
+            widestSampleFormat);
+         // Materialize the appended block before the next timeline edit,
+         // otherwise later InsertSilence operations can act on stale clip state.
+         newOutputTrack->Flush();
+
+         const double blockDuration = static_cast<double>(block.speech.size()) / static_cast<double>(block.sampleRate);
+         latestPlacedEndAbsolute = placementStart + blockDuration;
+         latestPlacedEndRelative = latestPlacedEndAbsolute - basePlacementStart;
+         appliedToTrack = true;
+      }
+
+      if (!appliedToTrack) {
+         continue;
+      }
+
+      newOutputTrack->MoveTo(basePlacementStart);
+      outputs.AddToOutputTracks(newOutputTrack);
+      appliedToAnyTrack = true;
    }
 
-   if (!appliedToTrack) {
+   if (!appliedToAnyTrack) {
       return false;
    }
 
-   newOutputTrack->MoveTo(basePlacementStart);
-
-   outputs.AddToOutputTracks(newOutputTrack);
    outputs.Commit();
    return true;
 }
@@ -542,24 +449,24 @@ void EffectOVTextToSpeechGenAI::RefreshVoicesForCurrentModel()
 
    const std::string modelPath = ResolveModelPath();
    if (!modelPath.empty()) {
-      mSupportedVoices = ScanVoicesInModelPath(modelPath);
+      mSupportedVoices = ov_tts::ScanVoices(std::filesystem::u8path(modelPath));
    }
 
    char desiredPrefix = '\0';
    if (mLanguageSelectionChoice >= 0 && mLanguageSelectionChoice < static_cast<int>(mSupportedLanguageCodes.size())) {
-      desiredPrefix = LanguageCodeToVoicePrefix(mSupportedLanguageCodes[mLanguageSelectionChoice]);
+      desiredPrefix = ov_tts::LanguageCodeToVoicePrefix(mSupportedLanguageCodes[mLanguageSelectionChoice]);
    }
 
    for (const auto& voice : mSupportedVoices) {
       char voicePrefix = '\0';
-      const bool hasKnownPrefix = TryGetVoiceLanguagePrefix(voice, voicePrefix);
+      const bool hasKnownPrefix = ov_tts::VoiceLanguagePrefix(voice, voicePrefix);
       if (!mFilterVoicesByLanguage || desiredPrefix == '\0' || !hasKnownPrefix || voicePrefix == desiredPrefix) {
          mVisibleVoices.push_back(voice);
       }
    }
 
    for (const auto& voice : mVisibleVoices) {
-      mGuiVoiceSelections.push_back({ TranslatableString{ wxString(FormatVoiceDisplayLabel(voice)), {} } });
+      mGuiVoiceSelections.push_back({ TranslatableString{ wxString(ov_tts::VoiceDisplayLabel(voice)), {} } });
    }
 
    int requestedSelection = 0;
@@ -590,7 +497,7 @@ void EffectOVTextToSpeechGenAI::RefreshVoicesForCurrentModel()
    if (mTypeChoiceVoiceCtrl) {
       mTypeChoiceVoiceCtrl->Clear();
       for (const auto& voice : mVisibleVoices) {
-         mTypeChoiceVoiceCtrl->Append(wxString(FormatVoiceDisplayLabel(voice)));
+         mTypeChoiceVoiceCtrl->Append(wxString(ov_tts::VoiceDisplayLabel(voice)));
       }
       mTypeChoiceVoiceCtrl->SetSelection(mVoiceSelectionChoice);
    }
@@ -612,43 +519,44 @@ bool EffectOVTextToSpeechGenAI::GenerateSpeech(const std::string& textToSpeak)
    if (mVoiceSelectionChoice >= 0 && mVoiceSelectionChoice < static_cast<int>(mVisibleVoices.size())) {
       selectedVoice = mVisibleVoices[mVoiceSelectionChoice];
    }
-   const wxString speakerEmbeddingPath = FindSpeakerEmbeddingPath(resolvedModelPath, selectedVoice);
-
    const std::string deviceName = mSupportedDevices[mDeviceSelectionChoice];
 
-   ov::AnyMap properties;
    std::string selectedLanguageCode = "en-us";
    if (mLanguageSelectionChoice >= 0 && mLanguageSelectionChoice < static_cast<int>(mSupportedLanguageCodes.size())) {
       selectedLanguageCode = mSupportedLanguageCodes[mLanguageSelectionChoice];
    }
-   properties["language"] = selectedLanguageCode;
 
+   std::string cachePath;
    if (OpenVINOPluginSettings::ReadEnableCache() && deviceName != "CPU") {
       const auto cacheFolder = FileNames::MkDir(wxFileName(OpenVINOPluginSettings::GetOrCreateCompiledModelCacheDir()).GetFullPath());
-      properties[ov::cache_dir.name()] = audacity::ToUTF8(wxFileName(cacheFolder).GetFullPath());
+      cachePath = audacity::ToUTF8(wxFileName(cacheFolder).GetFullPath());
    }
 
-   ov::genai::Text2SpeechPipeline pipe(resolvedModelPath, deviceName);
-   ov::Tensor speakerEmbedding = LoadSpeakerEmbeddingTensor(speakerEmbeddingPath, pipe.get_speaker_embedding_shape());
+   // The model and the voice are loaded once, and then used for every piece of text of this run. (The pipeline and the
+   // speech generation are shared with the Audacity 4 extension: text_to_speech/tts.h)
+   const std::string synthesizerKey = resolvedModelPath + "|" + deviceName + "|" + selectedVoice + "|" + cachePath;
+   if (!mSynthesizer || mSynthesizerKey != synthesizerKey) {
+      mSynthesizer.reset();
+      mSynthesizer = std::make_unique<ov_tts::Synthesizer>(
+         std::filesystem::u8path(resolvedModelPath), deviceName, cachePath, selectedVoice, /*fall_back_to_default_voice*/ true);
+      mSynthesizerKey = synthesizerKey;
+   }
 
    std::cout << "Generating speech for text: " << textToSpeak << std::endl;
-   auto result = pipe.generate(textToSpeak, speakerEmbedding, properties);
-   if (result.speeches.empty()) {
-      throw std::runtime_error("Text-to-speech generation returned no audio.");
-   }
-
-   const auto& waveform = result.speeches[0];
-   if (waveform.get_element_type() != ov::element::f32) {
-      throw std::runtime_error("Unexpected waveform type from text-to-speech model. Expected float32 output.");
-   }
-
-   mGeneratedSpeech.assign(waveform.data<const float>(), waveform.data<const float>() + waveform.get_size());
-   mGeneratedSampleRate = result.output_sample_rate;
+   auto speech = mSynthesizer->Generate(textToSpeak, selectedLanguageCode);
+   mGeneratedSpeech = std::move(speech.samples);
+   mGeneratedSampleRate = speech.sample_rate;
    return !mGeneratedSpeech.empty() && mGeneratedSampleRate > 0;
 }
 
 bool EffectOVTextToSpeechGenAI::Process(EffectInstance& instance, EffectSettings& settings)
 {
+   // The loaded model is only kept for the pieces of text of this run.
+   struct ReleaseSynthesizer {
+      EffectOVTextToSpeechGenAI& effect;
+      ~ReleaseSynthesizer() { effect.mSynthesizer.reset(); }
+   } releaseSynthesizer{ *this };
+
    try {
       if (TotalProgress(0.0, XO("Preparing Text-to-Speech generation..."))) {
          return false;
@@ -681,8 +589,8 @@ bool EffectOVTextToSpeechGenAI::Process(EffectInstance& instance, EffectSettings
 
       const auto source = static_cast<TextSource>(mTextSourceSelectionChoice);
       if (source == TextSource::SelectedLabelTrack) {
-         const auto labelBlocks = ResolveSelectedLabelTrackBlocks();
-         if (labelBlocks.empty()) {
+         const auto labelTracks = ResolveSelectedLabelTrackBlocks();
+         if (labelTracks.empty()) {
             EffectUIServices::DoMessageBox(
                *this,
                XO("No labels with text were found in the selected label track(s) for the current selection."),
@@ -691,43 +599,60 @@ bool EffectOVTextToSpeechGenAI::Process(EffectInstance& instance, EffectSettings
             return false;
          }
 
-         std::vector<GeneratedSpeechBlock> generatedBlocks;
-         generatedBlocks.reserve(labelBlocks.size());
+         size_t totalBlocks = 0;
+         for (const auto& labelTrack : labelTracks) {
+            totalBlocks += labelTrack.blocks.size();
+         }
+
+         // Every selected label track gets its own result track.
+         std::vector<GeneratedSpeechTrack> generatedTracks;
+         generatedTracks.reserve(labelTracks.size());
 
          const double generationStartProgress = 0.05;
          const double generationEndProgress = 0.90;
-         for (size_t blockIndex = 0; blockIndex < labelBlocks.size(); ++blockIndex) {
-            const auto& block = labelBlocks[blockIndex];
-            const double blockProgress = generationStartProgress
-               + (generationEndProgress - generationStartProgress)
-               * (static_cast<double>(blockIndex) / static_cast<double>(labelBlocks.size()));
-            if (TotalProgress(blockProgress, XO("Generating speech from selected label track..."))) {
-               return false;
+         size_t blocksDone = 0;
+         for (const auto& labelTrack : labelTracks) {
+            GeneratedSpeechTrack generatedTrack;
+            generatedTrack.trackName = labelTracks.size() > 1 ? labelTrack.trackName : std::string{};
+            generatedTrack.blocks.reserve(labelTrack.blocks.size());
+
+            for (const auto& block : labelTrack.blocks) {
+               const double blockProgress = generationStartProgress
+                  + (generationEndProgress - generationStartProgress)
+                  * (static_cast<double>(blocksDone) / static_cast<double>(totalBlocks));
+               if (TotalProgress(blockProgress, XO("Generating speech from selected label track..."))) {
+                  return false;
+               }
+
+               if (!generateSpeechWithUiPump(block.text, blockProgress, XO("Generating speech from selected label track..."))) {
+                  EffectUIServices::DoMessageBox(
+                     *this,
+                     XO("Text-to-Speech generation produced no audio."),
+                     wxICON_STOP,
+                     XO("Error"));
+                  return false;
+               }
+
+               generatedTrack.blocks.push_back({
+                  block.startTime,
+                  mGeneratedSpeech,
+                  mGeneratedSampleRate
+                  });
+               ++blocksDone;
             }
 
-            if (!generateSpeechWithUiPump(block.text, blockProgress, XO("Generating speech from selected label track..."))) {
-               EffectUIServices::DoMessageBox(
-                  *this,
-                  XO("Text-to-Speech generation produced no audio."),
-                  wxICON_STOP,
-                  XO("Error"));
-               return false;
-            }
-
-            generatedBlocks.push_back({
-               block.startTime,
-               mGeneratedSpeech,
-               mGeneratedSampleRate
-               });
+            generatedTracks.push_back(std::move(generatedTrack));
          }
 
          if (TotalProgress(0.93, XO("Placing generated speech..."))) {
             return false;
          }
 
-         const bool applied = mGenerateIntoNewTrack
-            ? ApplyGeneratedBlocksToNewTrack(generatedBlocks)
-            : ApplyGeneratedBlocksToSelectedTracks(generatedBlocks);
+         // With one label track, the speech goes into a new track or into the selected audio track(s). With several, each
+         // label track needs a result track of its own, so they always become new tracks.
+         const bool applied = (labelTracks.size() > 1 || mGenerateIntoNewTrack)
+            ? ApplyGeneratedBlocksToNewTracks(generatedTracks)
+            : ApplyGeneratedBlocksToSelectedTracks(generatedTracks.front().blocks);
 
          if (!applied) {
             EffectUIServices::DoMessageBox(

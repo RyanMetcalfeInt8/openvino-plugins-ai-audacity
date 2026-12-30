@@ -20,6 +20,7 @@
 #include "dispatch.h"
 #include "job.h"
 #include "model_catalog.h"
+#include "speech_to_text/asr_runner.h"
 #include "native_object.h"
 #include "noise_suppression.h"
 #include "speech_to_text.h"
@@ -198,39 +199,20 @@ Setting string(std::string id, std::string name, std::string def = {})
    return s;
 }
 
+// "automatic" first, then the languages of Whisper (the table is shared with the Audacity 3 plugin: speech_to_text/asr_runner.h).
 const std::vector<Choice> &whisperLanguages()
 {
    static const std::vector<Choice> languages = [] {
-      const char *const table[][2] = {
-         {"auto", "Automatic"}, {"<|en|>", "English"}, {"<|af|>", "Afrikaans"}, {"<|sq|>", "Albanian"},
-         {"<|am|>", "Amharic"}, {"<|ar|>", "Arabic"}, {"<|hy|>", "Armenian"}, {"<|as|>", "Assamese"},
-         {"<|az|>", "Azerbaijani"}, {"<|ba|>", "Bashkir"}, {"<|eu|>", "Basque"}, {"<|be|>", "Belarusian"},
-         {"<|bn|>", "Bengali"}, {"<|bs|>", "Bosnian"}, {"<|br|>", "Breton"}, {"<|bg|>", "Bulgarian"},
-         {"<|ca|>", "Catalan"}, {"<|zh|>", "Chinese"}, {"<|hr|>", "Croatian"}, {"<|cs|>", "Czech"},
-         {"<|da|>", "Danish"}, {"<|nl|>", "Dutch"}, {"<|et|>", "Estonian"}, {"<|fo|>", "Faroese"},
-         {"<|fi|>", "Finnish"}, {"<|fr|>", "French"}, {"<|gl|>", "Galician"}, {"<|ka|>", "Georgian"},
-         {"<|de|>", "German"}, {"<|el|>", "Greek"}, {"<|gu|>", "Gujarati"}, {"<|ht|>", "Haitian Creole"},
-         {"<|ha|>", "Hausa"}, {"<|haw|>", "Hawaiian"}, {"<|he|>", "Hebrew"}, {"<|hi|>", "Hindi"},
-         {"<|hu|>", "Hungarian"}, {"<|is|>", "Icelandic"}, {"<|id|>", "Indonesian"}, {"<|it|>", "Italian"},
-         {"<|ja|>", "Japanese"}, {"<|jw|>", "Javanese"}, {"<|kn|>", "Kannada"}, {"<|kk|>", "Kazakh"},
-         {"<|km|>", "Khmer"}, {"<|ko|>", "Korean"}, {"<|lo|>", "Lao"}, {"<|la|>", "Latin"},
-         {"<|lv|>", "Latvian"}, {"<|ln|>", "Lingala"}, {"<|lt|>", "Lithuanian"}, {"<|lb|>", "Luxembourgish"},
-         {"<|mk|>", "Macedonian"}, {"<|mg|>", "Malagasy"}, {"<|ms|>", "Malay"}, {"<|ml|>", "Malayalam"},
-         {"<|mt|>", "Maltese"}, {"<|mi|>", "Maori"}, {"<|mr|>", "Marathi"}, {"<|mn|>", "Mongolian"},
-         {"<|my|>", "Myanmar"}, {"<|ne|>", "Nepali"}, {"<|no|>", "Norwegian"}, {"<|nn|>", "Nynorsk"},
-         {"<|oc|>", "Occitan"}, {"<|ps|>", "Pashto"}, {"<|fa|>", "Persian"}, {"<|pl|>", "Polish"},
-         {"<|pt|>", "Portuguese"}, {"<|pa|>", "Punjabi"}, {"<|ro|>", "Romanian"}, {"<|ru|>", "Russian"},
-         {"<|sa|>", "Sanskrit"}, {"<|sr|>", "Serbian"}, {"<|sn|>", "Shona"}, {"<|sd|>", "Sindhi"},
-         {"<|si|>", "Sinhala"}, {"<|sk|>", "Slovak"}, {"<|sl|>", "Slovenian"}, {"<|so|>", "Somali"},
-         {"<|es|>", "Spanish"}, {"<|su|>", "Sundanese"}, {"<|sw|>", "Swahili"}, {"<|sv|>", "Swedish"},
-         {"<|tl|>", "Tagalog"}, {"<|tg|>", "Tajik"}, {"<|ta|>", "Tamil"}, {"<|tt|>", "Tatar"},
-         {"<|te|>", "Telugu"}, {"<|th|>", "Thai"}, {"<|bo|>", "Tibetan"}, {"<|tr|>", "Turkish"},
-         {"<|tk|>", "Turkmen"}, {"<|uk|>", "Ukrainian"}, {"<|ur|>", "Urdu"}, {"<|uz|>", "Uzbek"},
-         {"<|vi|>", "Vietnamese"}, {"<|cy|>", "Welsh"}, {"<|yi|>", "Yiddish"}, {"<|yo|>", "Yoruba"}};
       std::vector<Choice> result;
-      for (const auto &entry : table)
+      result.push_back({"auto", "Automatic"});
+      for (const auto &language : ov_asr::Languages())
       {
-         result.push_back({entry[0], entry[1]});
+         std::string name = language.name;
+         if (!name.empty())
+         {
+            name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
+         }
+         result.push_back({language.code, std::move(name)});
       }
       return result;
    }();
@@ -377,6 +359,11 @@ std::vector<Effect> makeEffects()
       Setting textStart = numeric(Type::Number, "textStart", "Text Start", "", 0, 1e9, 1, "s");
       textStart.repeatable = true;
       textStart.ui = false;
+      // The result of each group of blocks is its own output (the host makes a track of each): the blocks of one label track.
+      // Optional: without it, all the blocks are one group. A start is relative to the start of its group.
+      Setting textGroup = numeric(Type::Int, "textGroup", "Text Group", "", 0, 1000000, 1);
+      textGroup.repeatable = true;
+      textGroup.ui = false;
       Setting text = string("text", "Text");
       text.repeatable = true;
       effect.settings = {model(),
@@ -392,6 +379,7 @@ std::vector<Effect> makeEffects()
                                  {"pt-br", "Portuguese (Brazil)"}}),
                          channels,
                          textStart,
+                         textGroup,
                          text};
       effect.check = [](const Resolved &r, const Context &c) -> std::string {
          const auto voices = textToSpeechVoices(c.root, r.text("model"));
@@ -408,13 +396,19 @@ std::vector<Effect> makeEffects()
          {
             throw std::invalid_argument("Every text needs a start time");
          }
-         std::vector<std::pair<double, std::string>> blocks;
+         const auto &groups = r.all("textGroup");
+         if (!groups.empty() && groups.size() != texts.size())
+         {
+            throw std::invalid_argument("Every text needs a group");
+         }
+         std::vector<std::tuple<size_t, double, std::string>> blocks;
          for (size_t index = 0; index < texts.size(); ++index)
          {
-            blocks.emplace_back(starts.empty() ? 0.0 : starts[index].number, texts[index].text);
+            blocks.emplace_back(groups.empty() ? 0 : static_cast<size_t>(groups[index].number),
+                                starts.empty() ? 0.0 : starts[index].number, texts[index].text);
          }
          if (blocks.empty() || std::all_of(blocks.begin(), blocks.end(), [](const auto &block) {
-                return block.second.find_first_not_of(" \t\r\n") == std::string::npos;
+                return std::get<2>(block).find_first_not_of(" \t\r\n") == std::string::npos;
              }))
          {
             throw std::invalid_argument("There is no text to speak");
