@@ -13,134 +13,8 @@
 #include <stdexcept>
 #include <vector>
 
-#include <openvino/core/graph_util.hpp>
-#include <openvino/op/abs.hpp>
-#include <openvino/op/constant.hpp>
-#include <openvino/op/divide.hpp>
-#include <openvino/op/matmul.hpp>
-#include <openvino/op/maximum.hpp>
-#include <openvino/op/multiply.hpp>
-#include <openvino/op/reduce_max.hpp>
-#include <openvino/op/reduce_l2.hpp>
-#include <openvino/op/sqrt.hpp>
 
 #include "OVStringUtils.h"
-
-namespace
-{
-    // The NPU compiler cannot schedule the model's L2 norms (ReduceL2 over the 384 channels of a [60, 801, 384] tensor) in the
-    // context of a transformer block: the compile fails, or with other norm formulations takes hours. As a MatMul with a ones vector
-    // it compiles (whole model 141 s with NPUW; OpenVINO 2026.5.1). But the NPU computes in fp16 (range 6e-8 .. 65504), and the
-    // squares of the plain sqrt(sum(x * x)) overflow or lose their precision with real music (the band split's output was off by
-    // -36 dB), so the norm is computed on x / max|x| (the squares are then 0..1) and scaled back: the same value, mathematically.
-    // The epsilon of the norms' clamp (1e-12, which is 0 in fp16) is raised to the smallest normal fp16 number (6.1e-5).
-    constexpr float FP16_MIN_NORMAL = 6.103515625e-05f;
-    constexpr size_t TRANSFORMER_CHANNELS = 384; // the width of the transformers' norms (the band split's are narrower)
-
-    bool is_transformer_norm(const std::shared_ptr<ov::Node>& node)
-    {
-        auto reduce = ov::as_type_ptr<ov::op::v4::ReduceL2>(node);
-        return reduce && reduce->get_input_partial_shape(0).is_static() && reduce->get_input_shape(0).back() == TRANSFORMER_CHANNELS;
-    }
-
-    size_t rewrite_l2_norms(const std::shared_ptr<ov::Model>& model)
-    {
-        size_t count = 0;
-        // The final norm of the model (the end of the residual stream): every other norm comes before it, in any topological order.
-        // It is the one that can overflow in fp16 (see below).
-        std::shared_ptr<ov::Node> final_norm;
-        for (const auto& node : model->get_ordered_ops())
-        {
-            if (is_transformer_norm(node))
-            {
-                final_norm = node;
-            }
-        }
-        for (const auto& node : model->get_ordered_ops())
-        {
-            auto reduce = ov::as_type_ptr<ov::op::v4::ReduceL2>(node);
-            if (!reduce || !reduce->get_keep_dims() || !reduce->get_input_partial_shape(0).is_static())
-            {
-                continue;
-            }
-            auto axes = ov::as_type_ptr<ov::op::v0::Constant>(reduce->input_value(1).get_node_shared_ptr());
-            const auto shape = reduce->get_input_shape(0);
-            if (!axes || shape.empty())
-            {
-                continue;
-            }
-            const auto axes_values = axes->cast_vector<int64_t>();
-            if (axes_values.size() != 1 || (axes_values[0] != -1 && axes_values[0] != static_cast<int64_t>(shape.size()) - 1))
-            {
-                continue;
-            }
-            const auto x = reduce->input_value(0);
-            const size_t channels = shape.back();
-            const auto type = x.get_element_type();
-            auto ones = ov::op::v0::Constant::create(type, ov::Shape{ channels, 1 }, std::vector<float>(channels, 1.0f));
-            std::shared_ptr<ov::Node> norm;
-            if (channels == TRANSFORMER_CHANNELS)
-            {
-                // the norms of the transformers: x * x summed by a MatMul (this is what the NPU compiler schedules; the data-dependent
-                // scaling below does not compile there, in the context of a transformer block)
-                if (node == final_norm)
-                {
-                    // The last norm is scaled by 1/8: its activations can pass 255 (dereverb: 317 with music), where x * x overflows
-                    // fp16 (on the GPU). The scaling costs a pass over the tensor, so the other norms (below 60) have none; see
-                    // mel_band_norms.py.
-                    auto scaled = std::make_shared<ov::op::v1::Multiply>(x, ov::op::v0::Constant::create(type, ov::Shape{}, { 0.125f }));
-                    norm = std::make_shared<ov::op::v1::Multiply>(
-                        std::make_shared<ov::op::v0::Sqrt>(std::make_shared<ov::op::v0::MatMul>(
-                            std::make_shared<ov::op::v1::Multiply>(scaled, scaled), ones, false, false)),
-                        ov::op::v0::Constant::create(type, ov::Shape{}, { 8.0f }));
-                }
-                else
-                {
-                    norm = std::make_shared<ov::op::v0::Sqrt>(
-                        std::make_shared<ov::op::v0::MatMul>(std::make_shared<ov::op::v1::Multiply>(x, x), ones, false, false));
-                }
-            }
-            else
-            {
-                // the 60 small norms of the band split, which see the STFT itself (values from 1e-3 to 150)
-                auto peak = std::make_shared<ov::op::v1::ReduceMax>(std::make_shared<ov::op::v0::Abs>(x), reduce->input_value(1), true);
-                auto safe_peak = std::make_shared<ov::op::v1::Maximum>(peak, ov::op::v0::Constant::create(type, ov::Shape{}, { 1e-4f }));
-                auto unit = std::make_shared<ov::op::v1::Divide>(x, safe_peak);
-                auto sum = std::make_shared<ov::op::v0::MatMul>(std::make_shared<ov::op::v1::Multiply>(unit, unit), ones, false, false);
-                norm = std::make_shared<ov::op::v1::Multiply>(safe_peak, std::make_shared<ov::op::v0::Sqrt>(sum));
-            }
-            norm->set_friendly_name(reduce->get_friendly_name());
-
-            // the epsilon of the clamp that follows
-            for (const auto& target : reduce->output(0).get_target_inputs())
-            {
-                auto clamp = ov::as_type_ptr<ov::op::v1::Maximum>(target.get_node()->shared_from_this());
-                if (!clamp)
-                {
-                    continue;
-                }
-                const size_t other = 1 - target.get_index();
-                auto epsilon = ov::as_type_ptr<ov::op::v0::Constant>(clamp->input_value(other).get_node_shared_ptr());
-                if (!epsilon || ov::shape_size(epsilon->get_shape()) != 1)
-                {
-                    continue;
-                }
-                if (std::abs(epsilon->cast_vector<float>()[0]) < FP16_MIN_NORMAL)
-                {
-                    clamp->input(other).replace_source_output(
-                        ov::op::v0::Constant::create(epsilon->get_element_type(), epsilon->get_shape(), { FP16_MIN_NORMAL })->output(0));
-                }
-            }
-            ov::replace_node(reduce, norm);
-            ++count;
-        }
-        if (count)
-        {
-            model->validate_nodes_and_infer_types();
-        }
-        return count;
-    }
-}
 
 namespace ov_demix
 {
@@ -172,11 +46,9 @@ namespace ov_demix
             }
 
             ov::CompiledModel compiled_model;
+            // (The model's L2 norms are rewritten at export time, see Music-Source-Separation-Training/openvino_conversion/
+            // mel_band_norms.py: an IR exported without that does not compile on the NPU in reasonable time.)
             const bool npu = device.rfind("NPU", 0) == 0;
-            if ((npu && !std::getenv("OPENVINO_AI_NPU_NO_NORM_REWRITE")) || std::getenv("OPENVINO_AI_FORCE_NORM_REWRITE")) // (the latter: to test on the CPU)
-            {
-                rewrite_l2_norms(model);
-            }
             if (npu && !std::getenv("OPENVINO_AI_NPU_NO_NPUW"))
             {
                 // NPUW compiles the 6 repeated transformer blocks once, in parallel: 140 s, where the plain compile of the same model
