@@ -3,6 +3,7 @@
 
 #include "tts.h"
 #include "model_manager/path_utils.h"
+#include "utils/perf_log.h"
 
 #include <algorithm>
 #include <fstream>
@@ -195,7 +196,8 @@ namespace ov_tts
 
    Synthesizer::Synthesizer(const fs::path& model_dir, const std::string& device, const std::string& cache_dir,
       const std::string& voice, bool fall_back_to_default_voice)
-      : _impl(std::make_unique<Impl>(model_dir, device, cache_dir, voice, fall_back_to_default_voice))
+      : _impl((ov_perf::LoadScope("Text-to-Speech model [" + device + "]"),
+               std::make_unique<Impl>(model_dir, device, cache_dir, voice, fall_back_to_default_voice)))
    {
    }
 

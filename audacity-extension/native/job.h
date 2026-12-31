@@ -13,6 +13,7 @@
 #include "audio.h"
 #include "extension_api.h"
 #include "native_object.h"
+#include "utils/perf_log.h"
 
 namespace openvino_audacity
 {
@@ -23,6 +24,12 @@ class Job : public NativeObject
    ~Job() override = default;
 
    virtual void run() = 0;
+
+   // run() with the timing of the model loads that it did (see utils/perf_log.h). What the host calls.
+   void runTimed();
+   size_t loadCount() const;
+   const std::string &loadName(size_t index) const;
+   double loadMs(size_t index) const;
 
    double progress() const;
    void cancel();
@@ -60,6 +67,7 @@ class Job : public NativeObject
    std::atomic<bool> mCancelled{false};
    std::vector<Output> mOutputs;
    std::vector<TextRange> mTextRanges;
+   std::vector<ov_perf::Event> mLoads;
 };
 
 int32_t dispatchJob(std::string_view call, const ext_value *args, uint32_t count, ext_value &result);

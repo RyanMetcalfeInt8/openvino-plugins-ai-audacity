@@ -742,6 +742,11 @@ struct RunRecord
    bool ok = false;
    std::string error;
    double createMs = 0, firstProgressMs = 0, runMs = 0;
+   // The model loads (reading and compiling the models for the devices) that the run did, and their sum: the part of runMs
+   // that is not inference. 'loadsKnown' is false when the library doesn't report them (an older one).
+   std::vector<std::pair<std::string, double>> loads;
+   double loadMs = 0;
+   bool loadsKnown = false;
    double inputSeconds = 0, outputSeconds = 0;
    double peakMemoryMb = 0;
    std::vector<std::string> outputs;
@@ -862,6 +867,22 @@ void runOne(Library &library, const Options &options, const EffectInfo &effect, 
       }
       worker.join();
       record.runMs = millisecondsSince(runStart);
+      try
+      {
+         const size_t loadCount = static_cast<size_t>(library.numberCall("job.loadCount", Arguments().object(job)));
+         for (size_t index = 0; index < loadCount; ++index)
+         {
+            const std::string name = library.stringCall("job.loadName", Arguments().object(job).add(index));
+            const double ms = library.numberCall("job.loadMs", Arguments().object(job).add(index));
+            record.loads.emplace_back(name, ms);
+            record.loadMs += ms;
+         }
+         record.loadsKnown = true;
+      }
+      catch (const std::exception &)
+      {
+         // a library without job.loadCount: no breakdown
+      }
       std::fprintf(stderr, "\r        \r");
       record.peakMemoryMb = peakMemoryMb();
       if (!runError.empty())
@@ -1138,6 +1159,18 @@ double realtimeFactor(const RunRecord &r)
    return r.ok && r.runMs > 0 ? audioSeconds / (r.runMs / 1000.0) : 0;
 }
 
+double inferMs(const RunRecord &r)
+{
+   return std::max(0.0, r.runMs - r.loadMs);
+}
+
+// Audio seconds per second of inference alone (without loading the models). 0 if not known.
+double inferRealtimeFactor(const RunRecord &r)
+{
+   const double audioSeconds = r.inputSeconds > 0 ? r.inputSeconds : r.outputSeconds;
+   return r.ok && r.loadsKnown && inferMs(r) > 0 ? audioSeconds / (inferMs(r) / 1000.0) : 0;
+}
+
 void writeReports(const Options &options, const std::vector<RunRecord> &records)
 {
    fs::create_directories(options.out);
@@ -1154,21 +1187,34 @@ void writeReports(const Options &options, const std::vector<RunRecord> &records)
            << ",\"create_ms\":" << number(r.createMs) << ",\"first_progress_ms\":" << number(r.firstProgressMs)
            << ",\"run_ms\":" << number(r.runMs) << ",\"input_seconds\":" << number(r.inputSeconds)
            << ",\"output_seconds\":" << number(r.outputSeconds) << ",\"realtime_factor\":" << number(realtimeFactor(r))
-           << ",\"peak_memory_mb\":" << number(r.peakMemoryMb) << ",\"outputs\":[";
+           << ",\"peak_memory_mb\":" << number(r.peakMemoryMb);
+      if (r.loadsKnown)
+      {
+         json << ",\"load_ms\":" << number(r.loadMs) << ",\"infer_ms\":" << number(inferMs(r))
+              << ",\"infer_realtime_factor\":" << number(inferRealtimeFactor(r)) << ",\"loads\":[";
+         for (size_t k = 0; k < r.loads.size(); ++k)
+         {
+            json << (k ? "," : "") << "{\"name\":" << jsonString(r.loads[k].first) << ",\"ms\":" << number(r.loads[k].second) << "}";
+         }
+         json << "]";
+      }
+      json << ",\"outputs\":[";
       for (size_t k = 0; k < r.outputs.size(); ++k) json << (k ? "," : "") << jsonString(r.outputs[k]);
       json << "]}" << (i + 1 < records.size() ? "," : "") << "\n";
    }
    json << "]\n";
 
    std::ofstream csv(options.out / "report.csv", std::ios::binary | std::ios::trunc);
-   csv << "effect,input,model,device,repeat,settings,ok,error,create_ms,first_progress_ms,run_ms,input_seconds,output_seconds,realtime_factor,peak_memory_mb\n";
+   csv << "effect,input,model,device,repeat,settings,ok,error,create_ms,first_progress_ms,run_ms,input_seconds,output_seconds,realtime_factor,peak_memory_mb,load_ms,infer_ms,infer_realtime_factor\n";
    auto quote = [](std::string s) { std::string q = "\""; for (char c : s) { if (c == '"') q += '"'; q += c; } return q + "\""; };
    for (const RunRecord &r : records)
    {
       csv << quote(r.effect) << "," << quote(r.input) << "," << quote(r.model) << "," << quote(r.device) << "," << r.repeat << ","
           << quote(settingsText(r.settings)) << "," << (r.ok ? 1 : 0) << "," << quote(r.error) << "," << number(r.createMs) << ","
           << number(r.firstProgressMs) << "," << number(r.runMs) << "," << number(r.inputSeconds) << "," << number(r.outputSeconds) << ","
-          << number(realtimeFactor(r)) << "," << number(r.peakMemoryMb) << "\n";
+          << number(realtimeFactor(r)) << "," << number(r.peakMemoryMb) << ","
+          << (r.loadsKnown ? number(r.loadMs) : std::string{}) << "," << (r.loadsKnown ? number(inferMs(r)) : std::string{}) << ","
+          << (r.loadsKnown ? number(inferRealtimeFactor(r)) : std::string{}) << "\n";
    }
 }
 } // namespace
@@ -1323,6 +1369,12 @@ int main(int argc, char **argv)
          {
             std::printf("    ok: run %.2f s (create %.0f ms, first progress %.0f ms), %.2fx realtime, peak memory %.0f MB\n", record.runMs / 1000.0,
                         record.createMs, record.firstProgressMs, realtimeFactor(record), record.peakMemoryMb);
+            if (record.loadsKnown)
+            {
+               std::printf("    of which loading the models %.2f s, running them %.2f s (%.2fx realtime)\n", record.loadMs / 1000.0,
+                           inferMs(record) / 1000.0, inferRealtimeFactor(record));
+               for (const auto &load : record.loads) std::printf("      %-48s %8.2f s\n", load.first.c_str(), load.second / 1000.0);
+            }
             if (!record.transcriptPreview.empty()) std::printf("    \"%s\"\n", record.transcriptPreview.c_str());
          }
          else

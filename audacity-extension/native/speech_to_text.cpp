@@ -22,6 +22,7 @@
 #include "model_catalog.h"
 #include "model_manager/path_utils.h"
 #include "speech_to_text/asr_runner.h"
+#include "utils/perf_log.h"
 
 namespace openvino_audacity
 {
@@ -52,7 +53,12 @@ class SpeechToTextJob final : public Job
          properties = {ov::cache_dir(mCache)};
       }
 
-      ov::genai::ASRPipeline pipeline(mModel.path, mDevice, properties);
+      std::optional<ov::genai::ASRPipeline> loaded;
+      {
+         ov_perf::LoadScope load("Speech recognition model [" + mDevice + "]");
+         loaded.emplace(mModel.path, mDevice, properties);
+      }
+      ov::genai::ASRPipeline &pipeline = *loaded;
       if (cancelled())
       {
          return;

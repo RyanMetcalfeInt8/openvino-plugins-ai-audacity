@@ -3,6 +3,8 @@
 
 #include "demix_models.h"
 
+#include "utils/perf_log.h"
+
 #include <stdexcept>
 
 #include "apollo.h"
@@ -87,6 +89,7 @@ namespace ov_demix
     std::shared_ptr<DemixModel> CreateModel(const ModelSpec& spec, const std::string& model_dir, const std::string& device,
         const std::string& cache_dir)
     {
+        ov_perf::LoadScope load_scope("Demixing model " + spec.model_id + " [" + device + "]");
         switch (spec.family)
         {
         case ModelFamily::HTDemucs:

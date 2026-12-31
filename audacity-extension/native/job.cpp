@@ -21,6 +21,36 @@ Job &jobArgument(const ext_value *args, uint32_t count, uint32_t index)
 
 Job::Job() : NativeObject(Kind::Job) {}
 
+void Job::runTimed()
+{
+   ov_perf::Reset();
+   try
+   {
+      run();
+   }
+   catch (...)
+   {
+      mLoads = ov_perf::Take();
+      throw;
+   }
+   mLoads = ov_perf::Take();
+}
+
+size_t Job::loadCount() const
+{
+   return mLoads.size();
+}
+
+const std::string &Job::loadName(size_t index) const
+{
+   return mLoads.at(index).name;
+}
+
+double Job::loadMs(size_t index) const
+{
+   return mLoads.at(index).ms;
+}
+
 double Job::progress() const
 {
    return mProgress.load(std::memory_order_relaxed);
@@ -112,7 +142,7 @@ int32_t dispatchJob(std::string_view call, const ext_value *args, uint32_t count
       {
          return EXT_STATUS_INVALID_ARGUMENT;
       }
-      jobArgument(args, count, 0).run();
+      jobArgument(args, count, 0).runTimed();
       returnNone(result);
       return EXT_STATUS_OK;
    }
@@ -198,6 +228,37 @@ int32_t dispatchJob(std::string_view call, const ext_value *args, uint32_t count
       else
       {
          returnString(result, job.textRangeText(index));
+      }
+      return EXT_STATUS_OK;
+   }
+   if (call == "job.loadCount")
+   {
+      if (count != 1)
+      {
+         return EXT_STATUS_INVALID_ARGUMENT;
+      }
+      returnNumber(result, static_cast<double>(jobArgument(args, count, 0).loadCount()));
+      return EXT_STATUS_OK;
+   }
+   if (call == "job.loadName" || call == "job.loadMs")
+   {
+      if (count != 2)
+      {
+         return EXT_STATUS_INVALID_ARGUMENT;
+      }
+      auto &job = jobArgument(args, count, 0);
+      const auto index = static_cast<size_t>(numberArgument(args, count, 1));
+      if (index >= job.loadCount())
+      {
+         return EXT_STATUS_INVALID_ARGUMENT;
+      }
+      if (call == "job.loadName")
+      {
+         returnString(result, job.loadName(index));
+      }
+      else
+      {
+         returnNumber(result, job.loadMs(index));
       }
       return EXT_STATUS_OK;
    }

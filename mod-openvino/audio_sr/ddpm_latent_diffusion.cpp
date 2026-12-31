@@ -1,10 +1,13 @@
 #include "ddpm_latent_diffusion.h"
+#include "utils/perf_log.h"
 #include "autoencoder.h"
 #include "ddim_sampler.h"
 
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstdlib>
+#include <exception>
 #include <cstring>
 #include <map>
 
@@ -19,10 +22,37 @@ namespace ov_audiosr
       // postprocessing's STFT: librosa.stft's defaults for n_fft 2048 (hop 512, Hann, zero padded)
       constexpr size_t PP_N_FFT = 2048;
       constexpr size_t PP_HOP = 512;
+
+      // The vocoder is compiled for a window of this many mel frames, not for the whole chunk, and run over the chunk in
+      // overlapping windows: its output depends only on the nearby frames (a receptive field of ~21 frames), so with
+      // VOCODER_CONTEXT frames of context on each side that are dropped, the result is the same as that of one run over the
+      // whole chunk (bit-identical on the CPU), while the compile time on the NPU grows with the length of the input (about
+      // 24 s + 0.6 s per frame: 620 s for 1024 frames, 100 s for 128).
+      // OPENVINO_AI_VOCODER_WINDOW=<frames> overrides the window (0: one run over the whole chunk).
+      constexpr size_t VOCODER_WINDOW = 128;
+      constexpr size_t VOCODER_CONTEXT = 24;
+      // The vocoder's output has 16 samples more than its input has frames * hop (8 on each side).
+      constexpr size_t VOCODER_EDGE = 8;
+
+      size_t vocoder_window_frames(size_t chunk_frames)
+      {
+         size_t window = VOCODER_WINDOW;
+         if (const char* value = std::getenv("OPENVINO_AI_VOCODER_WINDOW"))
+         {
+            window = static_cast<size_t>(std::strtoul(value, nullptr, 10));
+         }
+         // a window that has no room for a core, or that is not shorter than the chunk: one run
+         if (window <= 2 * VOCODER_CONTEXT || window >= chunk_frames)
+         {
+            return chunk_frames;
+         }
+         return window;
+      }
    }
 
    void DDPMLatentDiffusion::_init_ddpm()
    {
+      ov_perf::LoadScope load_scope(std::string("AudioSR diffusion model [") + _config->ddpm__device + "]");
       auto& core = _config->core;
 
       std::string subfolder = _config->model_selection == AudioSRModel::BASIC ? "basic" : "speech";
@@ -46,14 +76,36 @@ namespace ov_audiosr
 
    void DDPMLatentDiffusion::_init_vocoder()
    {
+      ov_perf::LoadScope load_scope(std::string("AudioSR vocoder [") + _config->vocoder_device + "]");
       auto& core = _config->core;
 
       auto modelpath = FullPath(_config->model_folder, "vocoder.xml");
       std::shared_ptr<ov::Model> model = core.read_model(modelpath);
 
-      model->reshape({ 1,256,_config->chunk_size == AudioSRModelChunkSize::FIVE_SEC ? 512 : 1024 });
+      const size_t chunk_frames = _config->chunk_size == AudioSRModelChunkSize::FIVE_SEC ? 512 : 1024;
+      _vocoder_frames = vocoder_window_frames(chunk_frames);
+      model->reshape({ 1, 256, static_cast<int64_t>(_vocoder_frames) });
 
-      auto compiledModel = core.compile_model(model, _config->vocoder_device);
+      ov::CompiledModel compiledModel;
+      if (_config->vocoder_device.rfind("NPU", 0) == 0 && !std::getenv("OPENVINO_AI_NPU_NO_NPUW"))
+      {
+         // On the NPU the vocoder goes through NPUW (the NPU plugin's wrapper), which splits it into subgraphs and compiles them
+         // in parallel: 100 s -> 45 s for the window (measured with OpenVINO 2026.5.1; NPUW's folding of repeated blocks gains
+         // nothing here). The option is marked unstable in OpenVINO, so if this compile fails, compile the plain way.
+         try
+         {
+            compiledModel = core.compile_model(model, _config->vocoder_device,
+               ov::AnyMap{ {"NPU_USE_NPUW", "YES"}, {"NPUW_DEVICES", "NPU"}, {"NPUW_PARALLEL_COMPILE", "YES"} });
+         }
+         catch (const std::exception&)
+         {
+            compiledModel = ov::CompiledModel();
+         }
+      }
+      if (!compiledModel)
+      {
+         compiledModel = core.compile_model(model, _config->vocoder_device);
+      }
       _vocoder_infer = compiledModel.create_infer_request();
    }
 
@@ -266,22 +318,53 @@ namespace ov_audiosr
       }
 
       // mel_spectrogram_to_waveform: the vocoder takes [1, 256, T]
-      ov::Tensor vocoder_input = _vocoder_infer.get_input_tensor();
-      if (vocoder_input.get_size() != frames * MEL_BINS)
+      const size_t window = _vocoder_frames;
+      if (window == 0 || window > frames)
       {
-         throw std::runtime_error("generate_batch_stage3: unexpected size of the vocoder's input");
+         throw std::runtime_error("generate_batch_stage3: unexpected vocoder window");
       }
-      float* in = vocoder_input.data<float>();
-      for (size_t t = 0; t < frames; ++t)
+      std::vector<float> waveform;
+      size_t hop = 0;
+      const size_t core = window - 2 * VOCODER_CONTEXT;
+      for (size_t start = 0; start < frames;)
       {
-         for (size_t m = 0; m < MEL_BINS; ++m)
+         // The window starts VOCODER_CONTEXT frames before the part that is taken from it, but it stays inside the chunk;
+         // where it touches the chunk's end, everything up to the end is valid.
+         const size_t first = window == frames ? 0 : (start > VOCODER_CONTEXT ? std::min(start - VOCODER_CONTEXT, frames - window) : 0);
+         const size_t end = (first + window >= frames) ? frames : std::min(start + core, frames);
+
+         ov::Tensor vocoder_input = _vocoder_infer.get_input_tensor();
+         if (vocoder_input.get_size() != window * MEL_BINS)
          {
-            in[m * frames + t] = mel[t * MEL_BINS + m];
+            throw std::runtime_error("generate_batch_stage3: unexpected size of the vocoder's input");
          }
+         float* in = vocoder_input.data<float>();
+         for (size_t t = 0; t < window; ++t)
+         {
+            for (size_t m = 0; m < MEL_BINS; ++m)
+            {
+               in[m * window + t] = mel[(first + t) * MEL_BINS + m];
+            }
+         }
+         _vocoder_infer.infer();
+         const ov::Tensor vocoded = _vocoder_infer.get_output_tensor();
+         const float* piece = vocoded.data<float>();
+         if (hop == 0)
+         {
+            if (vocoded.get_size() <= 2 * VOCODER_EDGE || (vocoded.get_size() - 2 * VOCODER_EDGE) % window != 0)
+            {
+               throw std::runtime_error("generate_batch_stage3: unexpected size of the vocoder's output");
+            }
+            hop = (vocoded.get_size() - 2 * VOCODER_EDGE) / window;
+            waveform.assign(frames * hop + 2 * VOCODER_EDGE, 0.f);
+         }
+
+         // the waveform's sample j is the window's sample j - first * hop; the first and the last window carry the edges
+         const size_t from = start == 0 ? 0 : start * hop + VOCODER_EDGE;
+         const size_t to = end == frames ? waveform.size() : end * hop + VOCODER_EDGE;
+         std::copy(piece + (from - first * hop), piece + (to - first * hop), waveform.begin() + from);
+         start = end;
       }
-      _vocoder_infer.infer();
-      const ov::Tensor vocoded = _vocoder_infer.get_output_tensor();
-      std::vector<float> waveform(vocoded.data<float>(), vocoded.data<float>() + vocoded.get_size());
 
       waveform = postprocessing(waveform, batch.waveform_lowpass);
 

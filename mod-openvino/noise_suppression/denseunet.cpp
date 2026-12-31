@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 #include "denseunet.h"
+#include "utils/perf_log.h"
 
 #include <algorithm>
 #include <cstring>
@@ -12,6 +13,7 @@ namespace ov_noise_suppression
 {
    DenseUnet::DenseUnet(const std::string& model_path, const std::string& device, const std::string& cache_dir)
    {
+      ov_perf::LoadScope load_scope("DenseUNet [" + device + "]");
       _core = std::make_shared<ov::Core>();
       if (!cache_dir.empty())
       {

@@ -20,6 +20,7 @@
 
 #include "audio.h"
 #include "noise_suppression/denseunet.h"
+#include "utils/perf_log.h"
 #include "dispatch.h"
 #include "job.h"
 #include "model_catalog.h"
@@ -84,7 +85,12 @@ class NoiseSuppressionJob final : public Job
                                 ? ov_deepfilternet::ModelSelection::DEEPFILTERNET3
                                 : ov_deepfilternet::ModelSelection::DEEPFILTERNET2;
       const std::optional<std::string> cache = mCache.empty() ? std::nullopt : std::optional<std::string>(mCache);
-      ov_deepfilternet::DeepFilter filter(toUtf8(mModel.path), mDevice, selection, cache);
+      std::optional<ov_deepfilternet::DeepFilter> loaded;
+      {
+         ov_perf::LoadScope load("DeepFilterNet [" + mDevice + "]");
+         loaded.emplace(toUtf8(mModel.path), mDevice, selection, cache);
+      }
+      ov_deepfilternet::DeepFilter &filter = *loaded;
       auto output = std::make_shared<AudioData>(mInput->channelCount, mInput->sampleRate);
 
       for (size_t channel = 0; channel < mInput->channelCount; ++channel)

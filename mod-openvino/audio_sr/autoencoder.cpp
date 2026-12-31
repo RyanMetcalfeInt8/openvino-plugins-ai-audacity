@@ -1,4 +1,5 @@
 #include "autoencoder.h"
+#include "utils/perf_log.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -15,6 +16,7 @@ namespace ov_audiosr
 
    void AutoEncoder::_init_audiosr_encoder()
    {
+      ov_perf::LoadScope load_scope(std::string("AudioSR VAE encoder [") + _config->first_stage_encoder_device + "]");
       auto& core = _config->core;
 
       auto modelpath = FullPath(_config->model_folder, "audiosr_encoder" MODEL_FILE_EXT);
@@ -30,6 +32,7 @@ namespace ov_audiosr
 
    void AutoEncoder::_init_quant_conv()
    {
+      ov_perf::LoadScope load_scope(std::string("AudioSR quant_conv [") + _config->first_stage_encoder_device + "]");
       auto& core = _config->core;
 
       auto modelpath = FullPath(_config->model_folder, "quant_conv" MODEL_FILE_EXT);
@@ -46,6 +49,7 @@ namespace ov_audiosr
 
    void AutoEncoder::_init_post_quant_conv()
    {
+      ov_perf::LoadScope load_scope(std::string("AudioSR post_quant_conv [") + _config->first_stage_encoder_device + "]");
       auto& core = _config->core;
 
       auto modelpath = FullPath(_config->model_folder, "post_quant_conv" MODEL_FILE_EXT);
@@ -59,6 +63,7 @@ namespace ov_audiosr
 
    void AutoEncoder::_init_audiosr_decoder()
    {
+      ov_perf::LoadScope load_scope(std::string("AudioSR VAE decoder [") + _config->first_stage_encoder_device + "]");
       auto& core = _config->core;
 
       auto modelpath = FullPath(_config->model_folder, "audiosr_decoder" MODEL_FILE_EXT);

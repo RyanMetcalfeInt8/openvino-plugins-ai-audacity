@@ -58,6 +58,7 @@ namespace ov_audiosr
 
       ov::InferRequest _ddpm_infer;
       ov::InferRequest _vocoder_infer;
+      size_t _vocoder_frames = 0; // the mel frames that the vocoder is compiled for (a window of the chunk, or all of it)
 
       std::shared_ptr< DDIMSampler > _sampler;
 

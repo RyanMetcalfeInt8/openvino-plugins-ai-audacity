@@ -27,6 +27,10 @@ namespace ov_demix
         ov::InferRequest _forward_ir;
         ov::InferRequest _post_ir;
 
+        // mel_band_pre writes its spectrogram straight into the input tensor of the forward model's request (no copy, and no
+        // set_input_tensor, which on the NPU may map the memory again for every inference)
+        bool _pre_writes_forward_input = false;
+
         DemixModel::PadMode _pad_mode;
     };
 }
